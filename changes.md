@@ -1,6 +1,15 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
 
+## [2026-12-15 00:40] Fix (Shopflo) — include paid-cart helper so Hostinger build passes
+
+### Root Cause
+- Shopflo ingest imported `@/lib/shopify/checkout-already-paid`, but that module was never on `main`. CI/Hostinger typecheck failed; deploy rolled back to `92b8b3f`.
+
+### Fix
+- Ship `checkout-already-paid.ts` plus `siblingAlreadyRecovered` / `orderPaidThisCheckout` on `recovery-conversion`.
+
+
 ## [2026-12-15 00:30] Feature (Shopflo) — Shop Pass webhooks → CRM contacts + cart recovery
 
 ### Objective

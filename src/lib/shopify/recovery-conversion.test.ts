@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   orderCoversCheckout,
+  orderPaidThisCheckout,
+  siblingAlreadyRecovered,
   shouldStopBrowseDrip,
   shouldStopCartDrip,
 } from './recovery-conversion'
@@ -39,6 +41,67 @@ describe('shouldStopCartDrip', () => {
     expect(shouldStopCartDrip('recovered')).toBe(true)
     expect(shouldStopCartDrip('open')).toBe(false)
     expect(shouldStopCartDrip(null)).toBe(false)
+  })
+})
+
+describe('siblingAlreadyRecovered', () => {
+  const url =
+    'https://divyaprabhafoods.com/75209048278/checkouts/ac/hWNHx7D0JW1R2FOrrkHnWbtk/recover?key=abc'
+
+  it('stops a second row of a cart that was already paid (order DP/26/1017)', () => {
+    expect(
+      siblingAlreadyRecovered(
+        {
+          id: 'numeric',
+          cart_token: 'hWNHx7D0JW1R2FOrrkHnWbtk',
+          abandoned_checkout_url: url,
+          status: 'open',
+        },
+        [
+          {
+            id: 'token-row',
+            cart_token: 'hWNHx7D0JW1R2FOrrkHnWbtk',
+            abandoned_checkout_url: url,
+            status: 'recovered',
+          },
+        ],
+      ),
+    ).toBe(true)
+  })
+
+  it('leaves a different cart token alone', () => {
+    expect(
+      siblingAlreadyRecovered(
+        { id: 'new', cart_token: 'other-cart', status: 'open' },
+        [{ id: 'old', cart_token: 'hWNHx7D0JW1R2FOrrkHnWbtk', status: 'recovered' }],
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('orderPaidThisCheckout', () => {
+  const gundaKeri = { variant_id: 48331213177046, product_id: 9374510907606 }
+  const started = '2026-10-14T07:56:06.000Z'
+  const paid = '2026-10-14T08:00:23.000Z'
+
+  it('matches the order placed just after this checkout started', () => {
+    expect(
+      orderPaidThisCheckout(
+        [{ line_items: [gundaKeri], created_at: paid }],
+        [gundaKeri],
+        started,
+      ),
+    ).toBe(true)
+  })
+
+  it('does not treat an older order of the same pickle as this cart', () => {
+    expect(
+      orderPaidThisCheckout(
+        [{ line_items: [gundaKeri], created_at: '2026-09-01T08:00:00.000Z' }],
+        [gundaKeri],
+        started,
+      ),
+    ).toBe(false)
   })
 })
 

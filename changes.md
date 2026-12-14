@@ -1,5 +1,27 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+
+## [2026-12-15 00:30] Feature (Shopflo) — Shop Pass webhooks → CRM contacts + cart recovery
+
+### Objective
+- Divya Prabha uses Shopflo (Shop Pass) on `divyaprabhafoods.com`. When Shopflo has a mobile number, save/update that contact in the CRM. Abandoned checkouts and completed orders also feed the existing WhatsApp cart recovery (no parallel drip runner).
+
+### What shipped
+- `POST /api/webhooks/shopflo` — shared secret via `SHOPFLO_WEBHOOK_SECRET` (`X-ShopPass-Secret` / `X-Shopflo-Secret` / `x-api-key` / Bearer).
+- Mapper for Shop Pass event payloads; phone required (no phone → skip).
+- `checkout_abandoned` → `shopify_checkouts` + `initializeCheckoutRecoverySequence`.
+- `order_completed` → mark matching checkouts recovered / stop active tracking.
+- Other events with phone → contact upsert only; `marketing_consent === true` only sets opt-in.
+
+### Share with Shopflo
+- Webhook URL: `https://whatsapp.arhamtechnology.com/api/webhooks/shopflo`
+- Set the same secret in Hostinger env as `SHOPFLO_WEBHOOK_SECRET`.
+
+### Files
+- `src/app/api/webhooks/shopflo/route.ts`
+- `src/lib/shopflo/{verify,map-event,process-event}.ts` (+ tests)
+- `.env.local.example`
+
 ## [2026-11-27 22:30 IST] Fix — Free-plan Option A: disable visitor tracking; keep Shopify cart recovery
 
 ### Root Cause

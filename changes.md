@@ -1,6 +1,15 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
 
+## [2026-12-15 00:45] Fix (Shopflo) — require webhook secret even when Shopify bypass is on
+
+### Root Cause
+- Hostinger has `BYPASS_SIGNATURE_VERIFICATION=true` for Shopify testing. Shopflo verify reused that flag, so POSTs without a secret were accepted.
+
+### Fix
+- `verifyShopfloWebhookSecret` always requires `SHOPFLO_WEBHOOK_SECRET` (no global bypass).
+
+
 ## [2026-12-15 00:40] Fix (Shopflo) — include paid-cart helper so Hostinger build passes
 
 ### Root Cause
@@ -30,6 +39,80 @@
 - `src/app/api/webhooks/shopflo/route.ts`
 - `src/lib/shopflo/{verify,map-event,process-event}.ts` (+ tests)
 - `.env.local.example`
+
+## [2026-12-14 23:58] Fix (Owners) — no marketing to store owners; add Ashvin + Sukesha
+
+### Objective & Fixes
+- Store owners must not receive promotional / marketing WhatsApp (cart drips, browse, broadcasts, refill reminders). Order templates and owner new-order alerts still send.
+- Owner alert list now: Vidhi `9004300378`, Naman Boss `9029498911`, Jesal `9769104020`, Ashvin `9820368269`, Sukesha `9930409074` (override still via `SHOPIFY_OWNER_ALERT_PHONES`).
+- `isStoreOwnerPhone` gates marketing in send jobs, inbox template send, broadcasts, automations Meta send, recovery sequences, and `canSendMarketing`. Owner contacts are opted out of marketing when alerts are queued.
+
+### Files Modified
+- `src/lib/shopify/owner-order-alert.ts` (+ test)
+- `src/lib/whatsapp/process-send-jobs.ts` (+ test), `src/lib/automations/meta-send.ts`
+- `src/app/api/whatsapp/send/route.ts`, `src/app/api/whatsapp/broadcast/route.ts`
+- `src/lib/shopify/sequence-cron.ts`, `src/lib/followups/order-followups.ts`, `src/lib/whatsapp/opt-in-helper.ts`
+
+## [2026-10-22 22:50] Fix (WhatsApp) — pause marketing for any customer Meta withholds
+
+### Root Cause
+- Error 131049 is Meta's per-person marketing cap (also 131048 quality, 131056 pair rate). It is not one customer's bug. Retrying, or sending the next cart step, review reminder, refill, or broadcast the same day, extends the block. A link button does not count as a reply; a customer message does.
+- The inbox warning for these codes was never wired, and send jobs retried them. Order templates labeled utility still carried Shop / Rate buttons and offer lines, so Meta can treat "delivered" as marketing.
+
+### Objective & Fixes
+- Every contact: a failed 131048 / 131049 / 131056 sets `contacts.marketing_hold_until` for 24 hours. An inbound message clears it.
+- While the hold is active, marketing does not send: cart, browse, and new-customer drips wait until the hold ends; review reminder and both refill messages wait; broadcasts and manual marketing templates are skipped. Order confirm, shipped, out-for-delivery, NDR, delayed, and the first review request still send.
+- Inbox shows the existing hold warning and disables the template button for that chat.
+- New utility copies (no shop or discount buttons; delivered uses a Received quick reply) send only after Meta approves them: `wacrm_order_delivered_v3`, `wacrm_order_shipped_v4`, `wacrm_order_in_transit_v2`, `wacrm_order_ofd_v2`, `wacrm_order_delayed_v2`. Until then the current templates keep sending.
+
+### Files Modified
+- `supabase/migrations/062_marketing_hold_until.sql`
+- `src/lib/whatsapp/marketing-hold.ts` (+ test), `src/lib/whatsapp/process-send-jobs.ts` (+ test)
+- `src/app/api/whatsapp/webhook/route.ts`, `src/app/api/whatsapp/send/route.ts`, `src/app/api/whatsapp/broadcast/route.ts`
+- `src/lib/automations/meta-send.ts`, `src/lib/shopify/sequence-cron.ts`, `src/lib/followups/order-followups.ts`
+- `src/lib/shopify/whatsapp-template-library.ts` (+ test), `src/lib/shopify/shopify-helper.ts`, `src/lib/shopify/template-upgrade.test.ts`
+- `src/components/inbox/message-thread.tsx`, `src/components/inbox/message-composer.tsx`, `src/types/index.ts`
+
+### Live
+- `062` applied on production Supabase 2026-10-22 22:53 IST (`contacts.marketing_hold_until`). App code is not deployed yet, so the pause does not run until this is on `main`.
+- Submitted to Meta 2026-10-22 22:49 IST, all PENDING UTILITY: `wacrm_order_delivered_v3` (`1506813351259990`), `wacrm_order_shipped_v4` (`2335357570616144`), `wacrm_order_in_transit_v2` (`4523697947852499`), `wacrm_order_ofd_v2` (`2990337654674266`), `wacrm_order_delayed_v2` (`2410504709793361`). Sends stay on the current templates until each one is APPROVED.
+
+## [2026-10-22 22:35] Fix (Cart recovery) — paid cart nudged again after a customer sync
+
+### Root Cause
+- Sudha Balachandran paid order #1017 on 14 Oct (Gunda Keri + Gor Keri, ₹718.20). Shopify never set `completed_at` on that checkout (Magic Checkout), so it stayed in Shopify's abandoned list.
+- The first row was stored under the checkout token and marked recovered. Contacts → Sync on 21 Oct imported the same cart under Shopify's numeric checkout id as a new `open` row. The abandoned-cart cron treated it as a new cart and sent `wacrm_cart_abandoned_v4` ("complete purchase") at 17:05 IST. Meta rejected it with #131049, so it did not reach her phone. The inbox deal stayed on Nudged / In Recovery because the 14 Oct recovery never moved it.
+
+### Objective & Fixes
+- A checkout is recovered, and no drip starts, when another row with the same cart token is already recovered, or an order of those products was placed at or after that checkout started. A later cart of a pickle she bought before still gets a nudge.
+- Customer sync writes that checkout as recovered instead of reopening it. `orders/create` recovers every row of that cart, not only the first. A checkout that already has a drip does not start a second one.
+- Live: Sudha's duplicate checkout `21af6662-b0bf-4419-a764-1c37c09d4a99` set to recovered, and deal "Cart - Sudha Balachandran" moved to Cart Recovered.
+
+### Files Modified
+- `src/lib/shopify/recovery-conversion.ts` (+ test)
+- `src/lib/shopify/checkout-already-paid.ts`
+- `src/lib/shopify/shopify-helper.ts`, `src/lib/shopify/abandoned-cron.ts`, `src/lib/shopify/sequence-cron.ts`
+- `src/app/api/shopify/sync-customers/route.ts`
+- `src/app/api/webhooks/shopify/checkouts-create/route.ts`, `src/app/api/webhooks/shopify/checkouts-update/route.ts`, `src/app/api/webhooks/shopify/orders-create/route.ts`
+
+### Live
+- Data corrected on production Supabase 2026-10-22 22:35 IST. App code is not deployed yet. Do not run Contacts → Sync until this is on `main`, or Shopify's still-open checkout is imported as abandoned again.
+
+## [2026-10-21 23:45] Change (Bot) — Lead capture no longer asks for email or company
+
+### Root Cause
+- The live Lead capture flow (first inbound message, still active) asked name, then work email, then company. Rupesh Shah’s first message (“courier to UK?”) was captured as a new lead and left waiting on the email question.
+
+### Objective & Fixes
+- After the name, the flow hands off. The email and company questions are removed from the template and from live Lead capture nodes.
+- Runs already waiting on those two questions are completed, so the next reply is not stored as an email or a company name. No extra WhatsApp message is sent for that.
+
+### Files Modified
+- `src/lib/flows/templates.ts`
+- `supabase/migrations/061_lead_capture_name_only.sql`
+
+### Live
+- `061` applied on production Supabase 2026-10-21 23:45 IST. Rupesh’s run `3c85e614-33d1-4fbb-9140-8b168d7f8920` completed. App deploy not required; the bot reads the flow from the database.
 
 ## [2026-11-27 22:30 IST] Fix — Free-plan Option A: disable visitor tracking; keep Shopify cart recovery
 

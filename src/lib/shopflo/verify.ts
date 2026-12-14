@@ -9,12 +9,8 @@ export function verifyShopfloWebhookSecret(
   request: Request,
   expected = process.env.SHOPFLO_WEBHOOK_SECRET?.trim(),
 ): boolean {
-  if (process.env.BYPASS_SIGNATURE_VERIFICATION === 'true') {
-    console.warn(
-      '[shopflo-webhook] WARNING: secret verification bypassed via BYPASS_SIGNATURE_VERIFICATION=true',
-    )
-    return true
-  }
+  // Do not honor BYPASS_SIGNATURE_VERIFICATION — that flag is used for
+  // Shopify local testing on Hostinger and would leave Shop Pass open.
 
   if (!expected) {
     console.error(

@@ -14,7 +14,7 @@ describe('verifyShopfloWebhookSecret', () => {
 
   beforeEach(() => {
     process.env.SHOPFLO_WEBHOOK_SECRET = 'test-shopflo-secret'
-    delete process.env.BYPASS_SIGNATURE_VERIFICATION
+    process.env.BYPASS_SIGNATURE_VERIFICATION = 'true'
   })
 
   afterEach(() => {
@@ -22,6 +22,10 @@ describe('verifyShopfloWebhookSecret', () => {
     else process.env.SHOPFLO_WEBHOOK_SECRET = originalSecret
     if (originalBypass === undefined) delete process.env.BYPASS_SIGNATURE_VERIFICATION
     else process.env.BYPASS_SIGNATURE_VERIFICATION = originalBypass
+  })
+
+  it('does not honor BYPASS_SIGNATURE_VERIFICATION', () => {
+    expect(verifyShopfloWebhookSecret(req({}))).toBe(false)
   })
 
   it('accepts X-ShopPass-Secret', () => {

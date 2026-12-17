@@ -1,5 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchShopify } from '@/lib/shopify/shopify-client'
+import {
+  creativeHeaderUrlForLineItem,
+  creativeHeaderUrlForText,
+  marketingHeroHeaderUrl,
+} from '@/lib/shopify/product-header-creatives'
 
 function asHttpUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -124,7 +129,11 @@ export function extractProductImageUrlFromLineItems(lineItems: unknown): string 
   if (!Array.isArray(lineItems) || lineItems.length === 0) return null
   for (const raw of lineItems) {
     if (!raw || typeof raw !== 'object') continue
-    const url = pickImageFromItem(raw as Record<string, unknown>)
+    const item = raw as Record<string, unknown>
+    // Prefer the Dec 2025 city creatives over older Shopify CDN stills.
+    const creative = creativeHeaderUrlForLineItem(item)
+    if (creative) return creative
+    const url = pickImageFromItem(item)
     if (url) return url
   }
   return null
@@ -231,6 +240,13 @@ export function imageFromCatalogProduct(
   product: Record<string, unknown>,
   variantId?: string | null,
 ): string | null {
+  const creative =
+    creativeHeaderUrlForText(
+      typeof product.handle === 'string' ? product.handle : null,
+    ) ||
+    creativeHeaderUrlForText(typeof product.title === 'string' ? product.title : null)
+  if (creative) return creative
+
   if (variantId) {
     const variants = Array.isArray(product.variants)
       ? (product.variants as Record<string, unknown>[])
@@ -422,7 +438,8 @@ export async function resolveContactShopifyHeaderImage(
   })
   if (url) return url
 
-  return fetchShopifyCatalogHeaderImage()
+  // No cart/order product — marketing creatives use the Saurashtra hero.
+  return marketingHeroHeaderUrl()
 }
 
 /**

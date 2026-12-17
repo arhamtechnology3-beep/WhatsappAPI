@@ -1,5 +1,16 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2026-12-17 21:45] Feat (WhatsApp) — Dec sale city creatives + marketing hero
+
+### Objective & Fixes
+- Host 7 product creatives + Saurashtra marketing hero under `/public/whatsapp-headers/`.
+- Order / cart / shipment IMAGE headers match the pickle (Gor Keri → Junagadh, Gunda → Jamnagar, etc.).
+- Marketing fallback header is the hero (map + her photo): `…/whatsapp-headers/marketing-hero.jpg`.
+
+### Files Modified
+- `public/whatsapp-headers/*.jpg`
+- `src/lib/shopify/product-header-creatives.ts` (+ test)
+- `src/lib/shopify/product-image.ts` (+ test), `src/lib/shopify/whatsapp-template-library.ts`
 
 ## [2026-12-15 00:45] Fix (Shopflo) — require webhook secret even when Shopify bypass is on
 

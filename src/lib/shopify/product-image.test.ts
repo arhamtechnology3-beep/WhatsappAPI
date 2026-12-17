@@ -106,25 +106,37 @@ describe('formatItemsSummary', () => {
 })
 
 describe('imageFromCatalogProduct', () => {
-  it('prefers the image tagged for the ordered variant', () => {
-    expect(imageFromCatalogProduct(CATALOG.products[1], '22')).toContain('mango-500.jpg')
+  it('prefers the city creative when the product title matches', () => {
+    expect(imageFromCatalogProduct(CATALOG.products[1], '22')).toContain(
+      'rajkot-special-mango.jpg',
+    )
   })
 
-  it('falls back to the product main image', () => {
-    expect(imageFromCatalogProduct(CATALOG.products[1], '21')).toContain('mango.jpg')
+  it('uses Shopify CDN when no creative matches', () => {
+    expect(
+      imageFromCatalogProduct(
+        {
+          id: 9,
+          title: 'Mystery Jar',
+          images: [{ src: 'https://cdn.shopify.com/mystery.jpg', variant_ids: [] }],
+          variants: [{ id: 91 }],
+        },
+        '91',
+      ),
+    ).toContain('mystery.jpg')
   })
 })
 
 describe('fetchStorefrontProductImageById', () => {
   it('finds the product by id in the public catalog', async () => {
     stubStorefront()
-    expect(await fetchStorefrontProductImageById(2)).toContain('mango.jpg')
+    expect(await fetchStorefrontProductImageById(2)).toContain('rajkot-special-mango.jpg')
     expect(await fetchStorefrontProductImageById(999)).toBeNull()
   })
 })
 
 describe('resolveOrderHeaderImage', () => {
-  it('uses the ordered product, not the first catalog product, and persists it', async () => {
+  it('uses the city creative for the ordered pickle', async () => {
     stubStorefront()
     const { db, updates } = fakeDb([
       {
@@ -137,9 +149,10 @@ describe('resolveOrderHeaderImage', () => {
       contactId: 'c1',
       shopifyOrderId: '1014',
     })
-    expect(url).toContain('mango-500.jpg')
+    expect(url).toContain('rajkot-special-mango.jpg')
     expect(url).not.toContain('katka')
-    expect(updates).toHaveLength(1)
+    // Creative matched from title — no need to persist a Shopify CDN fetch.
+    expect(updates).toHaveLength(0)
   })
 
   it('returns null (brand fallback) when the product cannot be found', async () => {
@@ -152,7 +165,18 @@ describe('resolveOrderHeaderImage', () => {
 })
 
 describe('extractProductImageUrlFromLineItems', () => {
-  it('reads checkout featured_image.url', () => {
+  it('prefers the city creative over a stored Shopify image_url', () => {
+    expect(
+      extractProductImageUrlFromLineItems([
+        {
+          title: 'Gor Keri | Jaggery Mango Achar',
+          image_url: 'https://cdn.shopify.com/old-gor.webp',
+        },
+      ]),
+    ).toContain('junagadh-gor-keri.jpg')
+  })
+
+  it('reads checkout featured_image.url when no creative matches', () => {
     expect(
       extractProductImageUrlFromLineItems([
         { title: 'Pickle', featured_image: { url: 'https://cdn.shopify.com/a.jpg' } },
@@ -160,7 +184,7 @@ describe('extractProductImageUrlFromLineItems', () => {
     ).toBe('https://cdn.shopify.com/a.jpg?format=jpg&width=1200')
   })
 
-  it('reads a stored image_url', () => {
+  it('reads a stored image_url when no creative matches', () => {
     expect(
       extractProductImageUrlFromLineItems([
         { title: 'Pickle', image_url: 'https://cdn.shopify.com/b.jpg' },

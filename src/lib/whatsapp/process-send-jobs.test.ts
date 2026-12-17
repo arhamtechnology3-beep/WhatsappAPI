@@ -91,6 +91,98 @@ describe('processWhatsAppSendJobs', () => {
       shopifyOrderId: '18908909109462',
     })
   })
+
+  it('skips a marketing template while the contact is on a Meta hold', async () => {
+    const past = new Date(Date.now() - 1000).toISOString()
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const db = memoryDb({
+      whatsapp_send_jobs: [
+        {
+          id: 'job-m',
+          account_id: 'acc',
+          contact_id: 'c1',
+          template_name: 'wacrm_cart_abandoned_v4',
+          template_params: ['Sudha', 'Gunda Keri'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+        },
+      ],
+      accounts: [{ id: 'acc', owner_user_id: 'u1' }],
+      contacts: [{ id: 'c1', phone: '919821514956', marketing_hold_until: until }],
+    })
+
+    const result = await processWhatsAppSendJobs({ supabase: db })
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(result.failed).toBe(1)
+  })
+
+  it('skips marketing templates to store owners but still allows order templates', async () => {
+    const past = new Date(Date.now() - 1000).toISOString()
+    const db = memoryDb({
+      whatsapp_send_jobs: [
+        {
+          id: 'job-owner-m',
+          account_id: 'acc',
+          contact_id: 'owner1',
+          template_name: 'wacrm_cart_abandoned_v4',
+          template_params: ['Ashvin', 'Pickles'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+        },
+        {
+          id: 'job-owner-o',
+          account_id: 'acc',
+          contact_id: 'owner1',
+          template_name: 'wacrm_order_confirmed_v3',
+          template_params: ['Ashvin', '1029', 'Gor Keri', '500'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+          idempotency_key: 'order_created:2:wacrm_order_confirmed_v3',
+        },
+      ],
+      accounts: [{ id: 'acc', owner_user_id: 'u1' }],
+      contacts: [{ id: 'owner1', phone: '919820368269' }],
+    })
+    sendMock.mockResolvedValue({ whatsapp_message_id: 'wamid.owner-order' })
+
+    const result = await processWhatsAppSendJobs({ supabase: db })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    expect(sendMock.mock.calls[0][0]).toMatchObject({
+      templateName: 'wacrm_order_confirmed_v3',
+    })
+    expect(result.failed).toBe(1)
+    expect(result.processed).toBe(1)
+  })
+
+  it('still sends an order update during a marketing hold', async () => {
+    const past = new Date(Date.now() - 1000).toISOString()
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const db = memoryDb({
+      whatsapp_send_jobs: [
+        {
+          id: 'job-u',
+          account_id: 'acc',
+          contact_id: 'c1',
+          template_name: 'wacrm_order_confirmed_v3',
+          template_params: ['Sudha', '1017', 'Gunda Keri', '718.20'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+          idempotency_key: 'order_created:1:wacrm_order_confirmed_v3',
+        },
+      ],
+      accounts: [{ id: 'acc', owner_user_id: 'u1' }],
+      contacts: [{ id: 'c1', phone: '919821514956', marketing_hold_until: until }],
+    })
+    sendMock.mockResolvedValue({ whatsapp_message_id: 'wamid.order' })
+
+    const result = await processWhatsAppSendJobs({ supabase: db })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    expect(result.processed).toBe(1)
+  })
 })
 
 describe('shopifyOrderIdFromJobKey', () => {

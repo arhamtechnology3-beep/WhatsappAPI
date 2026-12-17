@@ -24,6 +24,11 @@ import {
 } from '@/lib/shopify/product-image'
 import { toCustomerStoreUrl } from '@/lib/shopify/storefront-url'
 import { renderTemplateBody } from '@/lib/whatsapp/render-template-body'
+import {
+  isMarketingHoldActive,
+  isMarketingTemplateName,
+} from '@/lib/whatsapp/marketing-hold'
+import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 
 // ------------------------------------------------------------
 // Automation-side Meta sender.
@@ -97,7 +102,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // new tenancy column.
   const { data: contact, error: contactErr } = await db
     .from('contacts')
-    .select('id, phone')
+    .select('id, phone, marketing_hold_until')
     .eq('id', input.contactId)
     .eq('account_id', input.accountId)
     .maybeSingle()
@@ -113,6 +118,22 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   const sanitized = sanitizePhoneForMeta(rawPhone)
   if (!isValidE164(sanitized)) {
     throw new Error(`contact phone invalid: ${contact.phone}`)
+  }
+
+  if (
+    input.kind === 'template' &&
+    isMarketingTemplateName(input.templateName) &&
+    isStoreOwnerPhone(sanitized)
+  ) {
+    throw new Error('skipped: store owner (no marketing)')
+  }
+
+  if (
+    input.kind === 'template' &&
+    isMarketingTemplateName(input.templateName) &&
+    isMarketingHoldActive(contact.marketing_hold_until)
+  ) {
+    throw new Error('skipped: marketing hold')
   }
 
   const { data: config, error: configErr } = await db

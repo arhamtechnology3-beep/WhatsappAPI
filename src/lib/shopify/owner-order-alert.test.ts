@@ -6,6 +6,7 @@ import {
   OWNER_ORDER_TEMPLATE_V2,
   OWNER_ORDER_TEMPLATE_V2_BODY,
   OWNER_ORDER_TEMPLATE_V2_SAMPLE,
+  isStoreOwnerPhone,
   ownerAlertPhones,
   ownerAlertRecipients,
   ownerOrderAlertParams,
@@ -41,11 +42,13 @@ const order1017 = {
 }
 
 describe('ownerAlertRecipients', () => {
-  it('defaults to Vidhi, Naman Boss and Jesal in Meta format', () => {
+  it('defaults to Vidhi, Naman Boss, Jesal, Ashvin and Sukesha in Meta format', () => {
     expect(ownerAlertRecipients()).toEqual([
       { name: 'Vidhi', phone: '919004300378' },
       { name: 'Naman Boss', phone: '919029498911' },
       { name: 'Jesal', phone: '919769104020' },
+      { name: 'Ashvin', phone: '919820368269' },
+      { name: 'Sukesha', phone: '919930409074' },
     ])
   })
 
@@ -56,6 +59,13 @@ describe('ownerAlertRecipients', () => {
       { name: 'Team', phone: '919820000000' },
     ])
     expect(ownerAlertPhones()).toEqual(['919769104020', '919820000000'])
+  })
+
+  it('treats all default owners as store-owner phones (any common format)', () => {
+    expect(isStoreOwnerPhone('9004300378')).toBe(true)
+    expect(isStoreOwnerPhone('+91 98203 68269')).toBe(true)
+    expect(isStoreOwnerPhone('919930409074')).toBe(true)
+    expect(isStoreOwnerPhone('9820012345')).toBe(false)
   })
 })
 

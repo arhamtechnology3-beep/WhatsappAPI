@@ -7,6 +7,13 @@ import {
   sequenceStepSendDecision,
 } from '@/lib/shopify/automation-bindings'
 import { findOrCreateConversation } from '@/lib/inbox/find-or-create-conversation'
+import { paidCartShouldNotNudge } from '@/lib/shopify/checkout-already-paid'
+import {
+  isMarketingHoldActive,
+  sequenceTriggerIsMarketing,
+  marketingHoldDeadline,
+} from '@/lib/whatsapp/marketing-hold'
+import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 import {
   shouldStopBrowseDrip,
   shouldStopCartDrip,
@@ -117,7 +124,7 @@ export async function runShopifySequenceCron() {
       .from('shopify_recovery_tracking')
       .select(`
         *,
-        contacts(name, phone, marketing_opt_in, whatsapp_marketing_opt_in),
+        contacts(name, phone, marketing_opt_in, whatsapp_marketing_opt_in, marketing_hold_until),
         shopify_automation_sequences(id, trigger_type, is_active)
       `)
       .eq('status', 'in_progress')
@@ -162,10 +169,20 @@ export async function runShopifySequenceCron() {
         if (triggerType === 'cart_abandoned' && tracking.shopify_checkout_id) {
           const { data: checkout } = await supabase
             .from('shopify_checkouts')
-            .select('status')
+            .select('id, status, cart_token, abandoned_checkout_url, line_items, created_at')
             .eq('id', tracking.shopify_checkout_id)
             .maybeSingle()
-          isConverted = shouldStopCartDrip(checkout?.status)
+          isConverted =
+            shouldStopCartDrip(checkout?.status) ||
+            (!!checkout &&
+              (await paidCartShouldNotNudge(supabase, {
+                contactId: tracking.contact_id,
+                selfId: checkout.id,
+                cartToken: checkout.cart_token,
+                abandonedUrl: checkout.abandoned_checkout_url,
+                lineItems: checkout.line_items,
+                checkoutStartedAt: checkout.created_at,
+              })))
         } else if (triggerType === 'browse_abandoned') {
           const [{ data: laterCheckout }, { data: laterOrder }] = await Promise.all([
             supabase
@@ -268,6 +285,29 @@ export async function runShopifySequenceCron() {
               .eq('status', 'in_progress')
             continue
           }
+        }
+
+        if (sequenceTriggerIsMarketing(triggerType) && isStoreOwnerPhone(contact?.phone)) {
+          await supabase
+            .from('shopify_recovery_tracking')
+            .update({ status: 'stopped', updated_at: new Date().toISOString() })
+            .eq('id', tracking.id)
+          continue
+        }
+
+        if (
+          sequenceTriggerIsMarketing(triggerType) &&
+          isMarketingHoldActive(contact?.marketing_hold_until)
+        ) {
+          await supabase
+            .from('shopify_recovery_tracking')
+            .update({
+              next_send_at: contact.marketing_hold_until,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', tracking.id)
+            .eq('status', 'in_progress')
+          continue
         }
 
         const claimedAt = new Date().toISOString()
@@ -454,10 +494,14 @@ export async function runShopifySequenceCron() {
             })
             messagesSent++
           } catch (sendErr) {
+            const message = sendErr instanceof Error ? sendErr.message : String(sendErr)
             console.error('[shopify-sequence-cron] send failed, will retry next run:', sendErr)
+            const retryAt = /marketing hold|#131049|#131048|#131056/.test(message)
+              ? marketingHoldDeadline()
+              : claimedAt
             await supabase
               .from('shopify_recovery_tracking')
-              .update({ next_send_at: claimedAt, updated_at: new Date().toISOString() })
+              .update({ next_send_at: retryAt, updated_at: new Date().toISOString() })
               .eq('id', tracking.id)
               .eq('status', 'in_progress')
               .eq('current_step', tracking.current_step)

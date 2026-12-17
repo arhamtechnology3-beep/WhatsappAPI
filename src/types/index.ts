@@ -101,6 +101,8 @@ export interface Contact {
   created_at: string;
   updated_at: string;
   shopify_customer_id?: string | null;
+  /** Marketing templates are skipped until this time (Meta 131049 and related). */
+  marketing_hold_until?: string | null;
 }
 
 export interface Tag {

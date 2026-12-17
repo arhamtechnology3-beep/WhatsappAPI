@@ -11,6 +11,11 @@ import {
   REVIEW_REQUEST_TEMPLATE,
 } from '@/lib/shopify/whatsapp-template-library'
 import {
+  followupStageRespectsMarketingHold,
+  isMarketingHoldActive,
+  marketingHoldDeadline,
+} from '@/lib/whatsapp/marketing-hold'
+import {
   followupProductsFromLineItems,
   initialPlan,
   isStageStale,
@@ -268,7 +273,7 @@ async function advance(
 }
 
 function isPermanentError(message: string): boolean {
-  return /contact has no phone|contact not found|skipped_no_consent|#131050|#132001|WhatsApp not configured/i.test(
+  return /contact has no phone|contact not found|skipped_no_consent|skipped: marketing hold|skipped: store owner|#131050|#131048|#131049|#131056|#132001|WhatsApp not configured/i.test(
     message,
   )
 }
@@ -281,7 +286,7 @@ export async function runOrderFollowupsCron(): Promise<Response> {
 
   const { data: due, error } = await db
     .from('order_followups')
-    .select('*, contacts(name, reorder_reminders_off_at)')
+    .select('*, contacts(name, reorder_reminders_off_at, marketing_hold_until)')
     .eq('status', 'active')
     .lte('next_run_at', nowIso)
     .order('next_run_at', { ascending: true })
@@ -297,9 +302,31 @@ export async function runOrderFollowupsCron(): Promise<Response> {
 
   for (const raw of due || []) {
     const row = raw as OrderFollowupRow & {
-      contacts: { name?: string | null; reorder_reminders_off_at?: string | null } | null
+      contacts: {
+        name?: string | null
+        reorder_reminders_off_at?: string | null
+        marketing_hold_until?: string | null
+      } | null
     }
     if (row.stage === 'done') continue
+
+    const holdUntil = row.contacts?.marketing_hold_until
+    if (
+      followupStageRespectsMarketingHold(row.stage) &&
+      isMarketingHoldActive(holdUntil, now)
+    ) {
+      await db
+        .from('order_followups')
+        .update({
+          next_run_at: holdUntil,
+          last_error: 'skipped: marketing hold',
+          updated_at: nowIso,
+        })
+        .eq('id', row.id)
+        .eq('status', 'active')
+      skipped++
+      continue
+    }
 
     const { data: claimed } = await db
       .from('order_followups')
@@ -387,6 +414,18 @@ export async function runOrderFollowupsCron(): Promise<Response> {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error(`[order-followups] ${row.id} ${row.stage} failed:`, message)
+      if (/marketing hold|#131049|#131048|#131056/i.test(message)) {
+        await db
+          .from('order_followups')
+          .update({
+            next_run_at: marketingHoldDeadline(now),
+            last_error: 'skipped: marketing hold',
+            updated_at: nowIso,
+          })
+          .eq('id', row.id)
+        skipped++
+        continue
+      }
       const attempts = (row.attempts || 0) + 1
       if (isPermanentError(message) || attempts >= MAX_ATTEMPTS) {
         await advance(db, row, { result: 'failed', error: message }, now)

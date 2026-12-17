@@ -3,6 +3,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { engineSendTemplate } from '@/lib/automations/meta-send'
 import { findOrCreateConversation } from '@/lib/inbox/find-or-create-conversation'
+import {
+  isMarketingHoldActive,
+  isMarketingTemplateName,
+} from '@/lib/whatsapp/marketing-hold'
+import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 import { isCartSequenceTemplate } from '@/lib/shopify/sequence-dedupe'
 import { hasWhatsAppPhone, toMetaPhone } from '@/lib/whatsapp/phone-utils'
 
@@ -54,7 +59,11 @@ function isPermanentSendError(message: string): boolean {
     message.includes('contact not found') ||
     message.includes('skipped: contact has no mobile') ||
     message.includes('#132001') ||
+    message.includes('#131048') ||
+    message.includes('#131049') ||
+    message.includes('#131056') ||
     message.includes('skipped_no_consent') ||
+    message.includes('skipped: marketing hold') ||
     message.includes('WhatsApp not configured')
   )
 }
@@ -145,12 +154,42 @@ export async function processWhatsAppSendJobs(opts?: {
       }
       const { data: jobContact } = await supabase
         .from('contacts')
-        .select('phone')
+        .select('phone, marketing_hold_until')
         .eq('id', job.contact_id)
         .maybeSingle()
 
       const sendPhone =
         toMetaPhone(jobContact?.phone) || toMetaPhone(job.recipient_phone)
+
+      if (isMarketingTemplateName(job.template_name) && isStoreOwnerPhone(sendPhone)) {
+        await supabase
+          .from('whatsapp_send_jobs')
+          .update({
+            status: 'failed',
+            attempts: 3,
+            last_error: 'skipped: store owner (no marketing)',
+          })
+          .eq('id', job.id)
+        failed++
+        continue
+      }
+
+      if (
+        isMarketingTemplateName(job.template_name) &&
+        isMarketingHoldActive(jobContact?.marketing_hold_until)
+      ) {
+        await supabase
+          .from('whatsapp_send_jobs')
+          .update({
+            status: 'failed',
+            attempts: 3,
+            last_error: `skipped: marketing hold until ${jobContact?.marketing_hold_until}`,
+          })
+          .eq('id', job.id)
+        failed++
+        continue
+      }
+
       if (!hasWhatsAppPhone(sendPhone)) {
         await supabase
           .from('whatsapp_send_jobs')

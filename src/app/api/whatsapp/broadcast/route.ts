@@ -15,6 +15,11 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
+import {
+  isMarketingHoldActive,
+  isMarketingTemplateName,
+} from '@/lib/whatsapp/marketing-hold'
+import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 
 interface BroadcastResult {
   phone: string
@@ -179,7 +184,8 @@ export async function POST(request: Request) {
     let sentCount = 0
     let failedCount = 0
 
-    const isMarketing = templateRow?.category === 'MARKETING'
+    const isMarketing =
+      templateRow?.category === 'MARKETING' || isMarketingTemplateName(template_name)
 
     for (const recipient of recipients) {
       const sanitized = sanitizePhoneForMeta(recipient.phone)
@@ -195,13 +201,32 @@ export async function POST(request: Request) {
       }
 
       if (isMarketing) {
-        // Query contact by phone
+        if (isStoreOwnerPhone(sanitized)) {
+          results.push({
+            phone: recipient.phone,
+            status: 'failed',
+            error: 'skipped: store owner (no marketing)',
+          })
+          failedCount++
+          continue
+        }
+
         const { data: contact } = await supabase
           .from('contacts')
-          .select('marketing_opt_in, marketing_opt_out_at')
+          .select('marketing_opt_in, marketing_opt_out_at, marketing_hold_until')
           .eq('account_id', accountId)
           .eq('phone', sanitized)
           .maybeSingle()
+
+        if (isMarketingHoldActive(contact?.marketing_hold_until)) {
+          results.push({
+            phone: recipient.phone,
+            status: 'failed',
+            error: 'skipped: marketing hold',
+          })
+          failedCount++
+          continue
+        }
 
         const allowed = contact ? (contact.marketing_opt_in === true && contact.marketing_opt_out_at === null) : false
         if (!allowed) {

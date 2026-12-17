@@ -7,7 +7,8 @@ export const OWNER_ORDER_TEMPLATE = 'wacrm_owner_new_order_v1'
 /** v1 sat in Meta review (7 variables, little fixed text); v2 greets the owner by name. */
 export const OWNER_ORDER_TEMPLATE_V2 = 'wacrm_owner_new_order_v2'
 
-const DEFAULT_OWNER_RECIPIENTS = 'Vidhi:9004300378,Naman Boss:9029498911,Jesal:9769104020'
+const DEFAULT_OWNER_RECIPIENTS =
+  'Vidhi:9004300378,Naman Boss:9029498911,Jesal:9769104020,Ashvin:9820368269,Sukesha:9930409074'
 
 /** Submitted to Meta as a UTILITY template; {{n}} order matches ownerOrderAlertParams. */
 export const OWNER_ORDER_TEMPLATE_BODY = [
@@ -76,6 +77,13 @@ export function ownerAlertRecipients(): OwnerRecipient[] {
 
 export function ownerAlertPhones(): string[] {
   return ownerAlertRecipients().map((r) => r.phone)
+}
+
+/** Store owners get order alerts only — never promotional / marketing templates. */
+export function isStoreOwnerPhone(phone?: string | null): boolean {
+  const normalized = toMetaPhone(phone)
+  if (!normalized) return false
+  return ownerAlertPhones().some((owner) => owner === normalized)
 }
 
 type Rec = Record<string, unknown>
@@ -167,14 +175,28 @@ async function ownerContactId(
     .limit(1)
     .maybeSingle()
   if (existing?.id) {
-    if (!existing.name || existing.name === 'Store owner') {
-      await db.from('contacts').update({ name: owner.name }).eq('id', existing.id)
+    const patch: Record<string, unknown> = {
+      marketing_opt_in: false,
+      whatsapp_marketing_opt_in: false,
+      marketing_opt_out_at: new Date().toISOString(),
     }
+    if (!existing.name || existing.name === 'Store owner') {
+      patch.name = owner.name
+    }
+    await db.from('contacts').update(patch).eq('id', existing.id)
     return existing.id
   }
   const { data: created, error } = await db
     .from('contacts')
-    .insert({ account_id: accountId, user_id: userId, phone, name: owner.name })
+    .insert({
+      account_id: accountId,
+      user_id: userId,
+      phone,
+      name: owner.name,
+      marketing_opt_in: false,
+      whatsapp_marketing_opt_in: false,
+      marketing_opt_out_at: new Date().toISOString(),
+    })
     .select('id')
     .single()
   if (error) {

@@ -27,7 +27,11 @@ import {
   coerceTemplateButtonParams,
   resolveHeaderMediaUrl,
 } from '@/lib/shopify/whatsapp-template-library'
-import { learnFromAgentReply } from '@/lib/knowledge/learn-from-agent'
+import {
+  isMarketingHoldActive,
+  isMarketingTemplateName,
+} from '@/lib/whatsapp/marketing-hold'
+import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 
 async function insertOutboundMessage(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -250,6 +254,36 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Invalid phone number format' },
         { status: 400 }
+      )
+    }
+
+    if (
+      message_type === 'template' &&
+      isMarketingTemplateName(template_name) &&
+      isStoreOwnerPhone(sanitizedPhone)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'skipped: store owner — promotional messages are not sent to owners. Order alerts still go through.',
+        },
+        { status: 409 },
+      )
+    }
+
+    if (
+      message_type === 'template' &&
+      isMarketingTemplateName(template_name) &&
+      isMarketingHoldActive(
+        (contact as { marketing_hold_until?: string | null }).marketing_hold_until,
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'skipped: marketing hold — WhatsApp blocked marketing to this customer. Wait 24 hours or until they reply.',
+        },
+        { status: 409 },
       )
     }
 
@@ -582,21 +616,6 @@ export async function POST(request: Request) {
       console.error(
         '[flows] pause-on-agent-send threw:',
         err instanceof Error ? err.message : err,
-      )
-    }
-
-    // Teach the product KB from this agent reply when the customer
-    // recently asked a catalog / delivery / purchase question.
-    if (message_type === 'text' && typeof content_text === 'string') {
-      void learnFromAgentReply(supabaseAdmin(), {
-        accountId,
-        conversationId: conversation_id,
-        agentText: content_text,
-      }).catch((err) =>
-        console.error(
-          '[knowledge] learn-from-agent failed:',
-          err instanceof Error ? err.message : err,
-        ),
       )
     }
 

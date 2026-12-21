@@ -63,6 +63,9 @@ describe('inquiry follow-up eligibility', () => {
     expect(
       evaluateInquiryEligibility({ ...base, inOtherRecoveryDrip: true }).reason,
     ).toBe('other_drip_active')
+    expect(
+      evaluateInquiryEligibility({ ...base, alreadyCycledWithoutReply: true }).reason,
+    ).toBe('already_cycled')
   })
 
   it('stops when they purchase', () => {

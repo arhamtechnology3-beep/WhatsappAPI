@@ -1,5 +1,22 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2026-12-21 18:45] Fix (WhatsApp) — no phone greetings; tight cart; cap other marketing
+
+### Objective & Fixes
+- Never greet with a phone number or placeholder name. Templates use the first real name, otherwise `ji` (`Namaste ji!`).
+- Abandoned-cart recovery stays on 20 / 180 / 1440 minutes and is exempt from the 1-marketing-per-24h cap.
+- Inquiry / browse / welcome / festival: at most one promotional template per contact per 24h.
+- After Meta `#131049` / `#131048` / `#131056`, set `contacts.marketing_hold_until` for 24h (string codes included) and pause marketing, including cart, because Meta will reject extra marketing anyway.
+- Restore inquiry drip delays to 0 / 1200 / 1440 and stop re-enrolling a quiet lead after a completed cycle until they message again.
+
+### Files Modified
+- `src/lib/whatsapp/greeting-name.ts` (+ test), `marketing-frequency.ts` (+ test)
+- `src/lib/shopify/sequence-cron.ts`, `automation-bindings.ts` (+ test)
+- `src/lib/followups/inquiry-followup.ts` (+ test)
+- `src/app/api/whatsapp/webhook/route.ts`, `src/lib/whatsapp/process-send-jobs.ts`
+- `src/lib/automations/meta-send.ts`, `src/lib/shopify/shopify-helper.ts`
+- `src/lib/whatsapp/marketing-hold.ts` (+ test), `format-error-message.ts` (+ test)
+
 ## [2026-12-17 21:45] Feat (WhatsApp) — Dec sale city creatives + marketing hero
 
 ### Objective & Fixes

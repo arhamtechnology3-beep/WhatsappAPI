@@ -51,6 +51,7 @@ describe('isMetaMarketingHoldCode', () => {
     expect(isMetaMarketingHoldCode(131048)).toBe(true)
     expect(isMetaMarketingHoldCode(131049)).toBe(true)
     expect(isMetaMarketingHoldCode(131056)).toBe(true)
+    expect(isMetaMarketingHoldCode('131049')).toBe(true)
     expect(isMetaMarketingHoldCode(131053)).toBe(false)
   })
 })

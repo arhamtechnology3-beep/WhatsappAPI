@@ -8,6 +8,7 @@ import {
   recipeByName,
 } from './whatsapp-template-library'
 import { shouldEnqueueWorkflowTemplate } from './order-notify'
+import { greetingFirstName } from '@/lib/whatsapp/greeting-name'
 
 
 export interface ShopifyCustomerPayload {
@@ -531,6 +532,9 @@ function mapTemplateParams(
     }
     if (variableName === 'store_name') {
       return toCustomerStoreName(asString)
+    }
+    if (variableName === 'customer_name') {
+      return greetingFirstName(asString)
     }
     return asString
   })

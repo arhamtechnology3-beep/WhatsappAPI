@@ -15,6 +15,7 @@ import { findOrCreateConversation } from '@/lib/inbox/find-or-create-conversatio
 import { getOrCreateCaptureSettings } from '@/lib/visitors/capture-settings'
 import { ensureContactLinkToken } from '@/lib/visitors/tokens'
 import { isVisitorTrackingEnabled } from '@/lib/visitors/feature-flags'
+import { greetingFirstName } from '@/lib/whatsapp/greeting-name'
 
 export type NudgeType = 'cart' | 'browse' | 'visit'
 
@@ -311,7 +312,7 @@ async function sendVisitNudge(
   })
   if (!conv) return false
 
-  const firstName = (opts.contactName || 'Customer').split(/\s+/)[0] || 'Customer'
+  const firstName = greetingFirstName(opts.contactName)
   const wcid = await ensureContactLinkToken(supabase, {
     storeId: opts.storeId,
     organizationId: opts.organizationId,

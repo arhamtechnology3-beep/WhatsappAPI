@@ -14,6 +14,12 @@ import {
   marketingHoldDeadline,
 } from '@/lib/whatsapp/marketing-hold'
 import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
+import { greetingFirstName } from '@/lib/whatsapp/greeting-name'
+import {
+  cartRecoveryExemptFromDailyCap,
+  lastMarketingAttemptAt,
+  marketingCooldownUntil,
+} from '@/lib/whatsapp/marketing-frequency'
 import {
   shouldStopBrowseDrip,
   shouldStopCartDrip,
@@ -310,6 +316,29 @@ export async function runShopifySequenceCron() {
           continue
         }
 
+        // Inquiry / browse / welcome: 1 marketing template per 24h.
+        // Abandoned-cart recovery stays tight (20m / 3h / 24h).
+        if (
+          sequenceTriggerIsMarketing(triggerType) &&
+          !cartRecoveryExemptFromDailyCap(triggerType)
+        ) {
+          const lastMarketing = await lastMarketingAttemptAt(supabase, tracking.contact_id)
+          const coolUntil = lastMarketing
+            ? marketingCooldownUntil(lastMarketing)
+            : null
+          if (coolUntil) {
+            await supabase
+              .from('shopify_recovery_tracking')
+              .update({
+                next_send_at: coolUntil,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', tracking.id)
+              .eq('status', 'in_progress')
+            continue
+          }
+        }
+
         const claimedAt = new Date().toISOString()
         const lockUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString()
         const { data: claimed } = await supabase
@@ -408,7 +437,7 @@ export async function runShopifySequenceCron() {
         }
 
         // Map template variables
-        const customerName = contact?.name || 'Customer'
+        const customerName = greetingFirstName(contact?.name, contact?.phone)
         const storeName = process.env.NEXT_PUBLIC_SHOPIFY_STORE_DOMAIN || 'Our Store'
 
         const mapping: string[] = noCodeStep3
@@ -496,9 +525,17 @@ export async function runShopifySequenceCron() {
           } catch (sendErr) {
             const message = sendErr instanceof Error ? sendErr.message : String(sendErr)
             console.error('[shopify-sequence-cron] send failed, will retry next run:', sendErr)
-            const retryAt = /marketing hold|#131049|#131048|#131056/.test(message)
-              ? marketingHoldDeadline()
-              : claimedAt
+            const holdHit = /marketing hold|#131049|#131048|#131056/.test(message)
+            const retryAt = holdHit ? marketingHoldDeadline() : claimedAt
+            if (holdHit && tracking.contact_id) {
+              await supabase
+                .from('contacts')
+                .update({
+                  marketing_hold_until: retryAt,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', tracking.contact_id)
+            }
             await supabase
               .from('shopify_recovery_tracking')
               .update({ next_send_at: retryAt, updated_at: new Date().toISOString() })

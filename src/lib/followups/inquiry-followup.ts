@@ -75,6 +75,8 @@ export function evaluateInquiryEligibility(opts: {
   optedOut: boolean
   alreadyInInquiryDrip: boolean
   inOtherRecoveryDrip: boolean
+  /** Completed/stopped inquiry cycle with no newer inbound. */
+  alreadyCycledWithoutReply?: boolean
   now?: Date
 }): InquiryEligibility {
   if (!opts.hasPhone) return { eligible: false, reason: 'no_phone' }
@@ -82,6 +84,9 @@ export function evaluateInquiryEligibility(opts: {
   if (opts.hasOrder) return { eligible: false, reason: 'already_purchased' }
   if (opts.alreadyInInquiryDrip) return { eligible: false, reason: 'already_enrolled' }
   if (opts.inOtherRecoveryDrip) return { eligible: false, reason: 'other_drip_active' }
+  if (opts.alreadyCycledWithoutReply) {
+    return { eligible: false, reason: 'already_cycled' }
+  }
   const now = opts.now ?? new Date()
   if (!inquiryWithinLookback(opts.lastCustomerMessageAt, now)) {
     return { eligible: false, reason: 'outside_lookback' }
@@ -294,6 +299,23 @@ export async function enrollInquiryConversation(
     .limit(1)
     .maybeSingle()
 
+  const { data: priorCycle } = await db
+    .from('shopify_recovery_tracking')
+    .select('id, updated_at')
+    .eq('contact_id', conv.contact_id)
+    .eq('sequence_id', inquirySeq.id)
+    .in('status', ['completed', 'stopped'])
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  const lastInboundMs = lastInbound ? Date.parse(String(lastInbound)) : NaN
+  const priorMs = priorCycle?.updated_at ? Date.parse(String(priorCycle.updated_at)) : NaN
+  const alreadyCycledWithoutReply =
+    !!priorCycle?.id &&
+    Number.isFinite(priorMs) &&
+    (!Number.isFinite(lastInboundMs) || lastInboundMs <= priorMs)
+
   const decision = evaluateInquiryEligibility({
     lastCustomerMessageAt: lastInbound,
     hasPhone: hasWhatsAppPhone(contact?.phone),
@@ -301,6 +323,7 @@ export async function enrollInquiryConversation(
     optedOut: !!contact?.marketing_opt_out_at,
     alreadyInInquiryDrip: false,
     inOtherRecoveryDrip: !!otherDrip,
+    alreadyCycledWithoutReply,
     now,
   })
 

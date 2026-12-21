@@ -34,9 +34,9 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
     sequenceTrigger: 'cart_abandoned',
     sequenceName: 'Cart Abandonment Recovery',
     steps: [
-      { stepOrder: 1, templateName: 'wacrm_cart_abandoned_v4' },
-      { stepOrder: 2, templateName: 'wacrm_cart_reminder_step2_v2' },
-      { stepOrder: 3, templateName: 'wacrm_cart_reminder_step3_v2' },
+      { stepOrder: 1, templateName: 'wacrm_cart_abandoned_v4', delayMinutes: 20 },
+      { stepOrder: 2, templateName: 'wacrm_cart_reminder_step2_v2', delayMinutes: 180 },
+      { stepOrder: 3, templateName: 'wacrm_cart_reminder_step3_v2', delayMinutes: 1440 },
     ],
   },
   {
@@ -311,6 +311,7 @@ export async function alignShopifyAutomations(
             template_name: stepRow.template_name,
             template_variable_mapping: stepRow.template_variable_mapping,
             meta_approval_status: stepRow.meta_approval_status,
+            delay_minutes_from_previous_step: stepRow.delay_minutes_from_previous_step,
           })
           .eq('id', existingStep.id)
         if (error) throw error

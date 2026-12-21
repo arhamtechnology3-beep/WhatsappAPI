@@ -37,13 +37,15 @@ export function isMarketingHoldActive(
   return Number.isFinite(at) && at > now.getTime()
 }
 
-/** Cart, browse, and new-customer drips are marketing. Order shipment drips are not. */
+/** Cart, browse, inquiry, and new-customer drips are marketing. Order shipment drips are not. */
 export function sequenceTriggerIsMarketing(trigger: string | null | undefined): boolean {
   return (
     trigger === 'cart_abandoned' ||
     trigger === 'browse_abandoned' ||
     trigger === 'shopify_customer_created' ||
-    trigger === 'visit_nudge'
+    trigger === 'visit_nudge' ||
+    trigger === 'inquiry_no_purchase' ||
+    trigger === 'offer_unlock_no_purchase'
   )
 }
 

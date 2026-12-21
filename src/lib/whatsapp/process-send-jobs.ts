@@ -10,6 +10,10 @@ import {
 import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
 import { isCartSequenceTemplate } from '@/lib/shopify/sequence-dedupe'
 import { hasWhatsAppPhone, toMetaPhone } from '@/lib/whatsapp/phone-utils'
+import {
+  lastMarketingAttemptAt,
+  marketingCooldownUntil,
+} from '@/lib/whatsapp/marketing-frequency'
 
 /**
  * Send delay-0 jobs in the same Hostinger/Node process after the webhook
@@ -188,6 +192,28 @@ export async function processWhatsAppSendJobs(opts?: {
           .eq('id', job.id)
         failed++
         continue
+      }
+
+      // Cart recovery stays on 20m / 3h / 24h. Other marketing waits 24h.
+      if (
+        isMarketingTemplateName(job.template_name) &&
+        !isCartSequenceTemplate(job.template_name || '') &&
+        job.contact_id
+      ) {
+        const lastMarketing = await lastMarketingAttemptAt(supabase, job.contact_id)
+        const coolUntil = lastMarketing ? marketingCooldownUntil(lastMarketing) : null
+        if (coolUntil) {
+          await supabase
+            .from('whatsapp_send_jobs')
+            .update({
+              status: 'pending',
+              attempts: job.attempts || 0,
+              run_at: coolUntil,
+              last_error: `deferred: marketing cooldown until ${coolUntil}`,
+            })
+            .eq('id', job.id)
+          continue
+        }
       }
 
       if (!hasWhatsAppPhone(sendPhone)) {

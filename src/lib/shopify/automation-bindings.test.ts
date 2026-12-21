@@ -26,6 +26,19 @@ describe('automation bindings', () => {
     expect(approvalFromTemplateStatus('DRAFT')).toBe('not_submitted')
   })
 
+  it('keeps abandoned-cart recovery at 20 / 180 / 1440 minutes', () => {
+    const cart = SHOPIFY_SEQUENCE_BINDINGS.find((s) => s.sequenceTrigger === 'cart_abandoned')
+    expect(cart?.steps.map((s) => ('delayMinutes' in s ? s.delayMinutes : null))).toEqual([
+      20, 180, 1440,
+    ])
+    const inquiry = SHOPIFY_SEQUENCE_BINDINGS.find(
+      (s) => s.sequenceTrigger === 'inquiry_no_purchase',
+    )
+    expect(inquiry?.steps.map((s) => ('delayMinutes' in s ? s.delayMinutes : null))).toEqual([
+      0, 1200, 1440,
+    ])
+  })
+
   it('waits on pending drip steps instead of skipping them', () => {
     expect(sequenceStepSendDecision(null)).toBe('skip')
     expect(

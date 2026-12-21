@@ -29,6 +29,7 @@ import {
   isMarketingTemplateName,
 } from '@/lib/whatsapp/marketing-hold'
 import { isStoreOwnerPhone } from '@/lib/shopify/owner-order-alert'
+import { sanitizeGreetingParam } from '@/lib/whatsapp/greeting-name'
 
 // ------------------------------------------------------------
 // Automation-side Meta sender.
@@ -191,9 +192,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         }
       }
 
-      const rewrittenParams = (input.params || []).map((p) =>
-        /myshopify\.com/i.test(String(p)) ? toCustomerStoreUrl(String(p)) : p,
-      )
+      const rewrittenParams = (input.params || []).map((p, index) => {
+        const raw = /myshopify\.com/i.test(String(p)) ? toCustomerStoreUrl(String(p)) : String(p)
+        // {{1}} is customer_name on every DivyaPrabha recipe.
+        return index === 0 ? sanitizeGreetingParam(raw, contact.phone) : raw
+      })
 
       const messageParams: any = {
         body: rewrittenParams,

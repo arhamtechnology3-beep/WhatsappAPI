@@ -32,8 +32,9 @@ export function isMetaMarketingOptOutCode(code: number): boolean {
 }
 
 /** Codes where retrying another marketing template makes delivery worse. */
-export function isMetaMarketingHoldCode(code: number): boolean {
-  return code === 131048 || code === 131049 || code === 131056;
+export function isMetaMarketingHoldCode(code: number | string | null | undefined): boolean {
+  const n = typeof code === 'string' ? Number(code) : code;
+  return n === 131048 || n === 131049 || n === 131056;
 }
 
 /** Extract the first `#123456` code from a persisted error string. */

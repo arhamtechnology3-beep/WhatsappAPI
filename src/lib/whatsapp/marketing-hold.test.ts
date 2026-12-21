@@ -44,6 +44,7 @@ describe('what the pause covers', () => {
   it('pauses cart drips and marketing follow-ups, not the review request', () => {
     expect(sequenceTriggerIsMarketing('cart_abandoned')).toBe(true)
     expect(sequenceTriggerIsMarketing('browse_abandoned')).toBe(true)
+    expect(sequenceTriggerIsMarketing('inquiry_no_purchase')).toBe(true)
     expect(sequenceTriggerIsMarketing('order_delivered')).toBe(false)
     expect(followupStageRespectsMarketingHold('review_reminder')).toBe(true)
     expect(followupStageRespectsMarketingHold('refill')).toBe(true)

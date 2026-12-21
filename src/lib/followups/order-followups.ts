@@ -15,6 +15,7 @@ import {
   isMarketingHoldActive,
   marketingHoldDeadline,
 } from '@/lib/whatsapp/marketing-hold'
+import { greetingFirstName } from '@/lib/whatsapp/greeting-name'
 import {
   followupProductsFromLineItems,
   initialPlan,
@@ -219,7 +220,7 @@ async function stageOutcome(
   row: OrderFollowupRow,
   contact: { name?: string | null; reorder_reminders_off_at?: string | null } | null,
 ): Promise<StageOutcome> {
-  const firstName = String(contact?.name || '').split(' ')[0].trim() || 'Customer'
+  const firstName = greetingFirstName(contact?.name)
   const names = (products: FollowupProduct[]) => joinProductNames(products.map((p) => p.title))
 
   if (row.stage === 'review_request') {

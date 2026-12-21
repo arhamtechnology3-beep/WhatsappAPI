@@ -2,7 +2,12 @@ import { NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { getMediaUrl, downloadMedia, sendTextMessage } from '@/lib/whatsapp/meta-api'
-import { normalizePhone } from '@/lib/whatsapp/phone-utils'
+import { normalizePhone, toMetaPhone } from '@/lib/whatsapp/phone-utils'
+import { isMetaMarketingHoldCode } from '@/lib/whatsapp/format-error-message'
+import {
+  holdUntilAfterBlock,
+  holdUntilAfterReply,
+} from '@/lib/whatsapp/marketing-hold'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
@@ -384,6 +389,61 @@ async function handleStatusUpdate(status: {
   // 131052/131053 are media upload/download errors — do NOT treat as opt-out
   // (image-header templates fail this way when Meta cannot fetch the PNG).
   if (status.status === 'failed' && Array.isArray(status.errors)) {
+    const marketingHold = status.errors.some((e: { code?: number | string }) =>
+      isMetaMarketingHoldCode(e.code),
+    )
+    if (marketingHold) {
+      try {
+        const db = supabaseAdmin()
+        let contactId: string | null = null
+        const { data: msg } = await db
+          .from('messages')
+          .select('conversation_id')
+          .eq('message_id', status.id)
+          .maybeSingle()
+        if (msg?.conversation_id) {
+          const { data: conv } = await db
+            .from('conversations')
+            .select('contact_id')
+            .eq('id', msg.conversation_id)
+            .maybeSingle()
+          contactId = conv?.contact_id ?? null
+        }
+        if (!contactId) {
+          const digits = toMetaPhone(status.recipient_id)
+          const last10 = digits.length >= 10 ? digits.slice(-10) : digits
+          if (last10) {
+            const { data: held } = await db
+              .from('contacts')
+              .select('id')
+              .or(
+                `phone_normalized.eq.${digits},phone_normalized.eq.${last10},phone_normalized.like.%${last10}`,
+              )
+              .limit(5)
+            contactId = held?.[0]?.id ?? null
+          }
+        }
+        if (contactId) {
+          const { data: contact } = await db
+            .from('contacts')
+            .select('id, marketing_hold_until')
+            .eq('id', contactId)
+            .maybeSingle()
+          if (contact) {
+            await db
+              .from('contacts')
+              .update({
+                marketing_hold_until: holdUntilAfterBlock(contact.marketing_hold_until),
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', contact.id)
+          }
+        }
+      } catch (err) {
+        console.error('[webhook] failed to set marketing hold:', err)
+      }
+    }
+
     const isBlockOrOptOut = status.errors.some(
       (e: { code?: number }) => e.code === 131050,
     )
@@ -778,6 +838,20 @@ async function processMessage(
     await deferInquiryFollowupOnInbound(supabaseAdmin(), contactRecord.id)
   } catch (deferErr) {
     console.error('[webhook] inquiry defer failed:', deferErr)
+  }
+
+  // A reply opens the 24-hour service window, so marketing can be sent again.
+  try {
+    await supabaseAdmin()
+      .from('contacts')
+      .update({
+        marketing_hold_until: holdUntilAfterReply(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', contactRecord.id)
+      .not('marketing_hold_until', 'is', null)
+  } catch (err) {
+    console.error('[webhook] failed to clear marketing hold:', err)
   }
 
   // COD Auto-confirmation handler when interactive quick-reply buttons are clicked

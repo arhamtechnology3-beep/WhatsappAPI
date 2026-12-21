@@ -35,6 +35,10 @@ function memoryDb(tables: Record<string, Row[]>) {
       select: () => chain,
       update: (p: Row) => ((patch = p), chain),
       eq: (c: string, v: unknown) => (preds.push((r) => r[c] === v), chain),
+      not: (c: string, op: string, v: unknown) => {
+        if (op === 'is' && v === null) preds.push((r) => r[c] != null)
+        return chain
+      },
       in: (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), chain),
       lt: (c: string, v: number) => (preds.push((r) => (r[c] as number) < v), chain),
       lte: (c: string, v: string) => (preds.push((r) => String(r[c]) <= v), chain),
@@ -154,6 +158,54 @@ describe('processWhatsAppSendJobs', () => {
       templateName: 'wacrm_order_confirmed_v3',
     })
     expect(result.failed).toBe(1)
+    expect(result.processed).toBe(1)
+  })
+
+  it('defers a second non-cart marketing job for 24h but still sends cart recovery', async () => {
+    const past = new Date(Date.now() - 1000).toISOString()
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const db = memoryDb({
+      whatsapp_send_jobs: [
+        {
+          id: 'job-fest',
+          account_id: 'acc',
+          contact_id: 'c1',
+          template_name: 'wacrm_festival_broadcast_v2',
+          template_params: ['Sudha'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+        },
+        {
+          id: 'job-cart',
+          account_id: 'acc',
+          contact_id: 'c1',
+          template_name: 'wacrm_cart_abandoned_v4',
+          template_params: ['Sudha', 'Gunda Keri'],
+          status: 'pending',
+          attempts: 0,
+          run_at: past,
+        },
+      ],
+      accounts: [{ id: 'acc', owner_user_id: 'u1' }],
+      contacts: [{ id: 'c1', phone: '919821514956' }],
+      conversations: [{ id: 'conv-1', contact_id: 'c1', created_at: recent }],
+      messages: [
+        {
+          conversation_id: 'conv-1',
+          sender_type: 'bot',
+          template_name: 'wacrm_browse_abandoned_v2',
+          created_at: recent,
+        },
+      ],
+    })
+    sendMock.mockResolvedValue({ whatsapp_message_id: 'wamid.cart' })
+
+    const result = await processWhatsAppSendJobs({ supabase: db })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    expect(sendMock.mock.calls[0][0]).toMatchObject({
+      templateName: 'wacrm_cart_abandoned_v4',
+    })
     expect(result.processed).toBe(1)
   })
 

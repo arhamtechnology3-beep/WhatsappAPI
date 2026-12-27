@@ -51,7 +51,7 @@ describe('mapShopfloEvent', () => {
     expect(mapped!.email).toBe('a@b.com')
     expect(mapped!.firstName).toBe('Ada')
     expect(mapped!.marketingConsent).toBe(true)
-    expect(mapped!.shopifyCheckoutId).toBe('shopflo:chk-abc')
+    expect(mapped!.shopifyCheckoutId).toBe('shopflo:tok-xyz')
     expect(mapped!.tokenId).toBe('tok-xyz')
     expect(mapped!.abandonedCheckoutUrl).toBe(
       'https://checkout.shopflo.co/?tokenId=tok-xyz',
@@ -174,5 +174,99 @@ describe('mapShopfloEvent', () => {
   it('returns null for non-object input', () => {
     expect(mapShopfloEvent(null)).toBeNull()
     expect(mapShopfloEvent('x')).toBeNull()
+  })
+
+  it('reads nested checkout items, rupee total, and userData consent', () => {
+    const mapped = mapShopfloEvent({
+      eventName: 'checkout_abandoned',
+      sessionId: 'sess-live',
+      eventPayload: {
+        checkoutId: 'chk-live',
+        tokenId: 'tok-live',
+        abandoned_checkout_url: 'https://checkout.shopflo.co/?tokenId=tok-live',
+        userData: {
+          phone: '+919000000001',
+          email: 'buyer@example.com',
+          firstName: 'Jyoti',
+          marketingConsent: true,
+        },
+        customer: {
+          phone: '+919000000001',
+          first_name: 'Jyoti',
+          marketing_consent: true,
+        },
+        payment: { total_price: 449, currency: 'INR' },
+        checkout: {
+          checkoutId: 'chk-live',
+          token_id: 'tok-live',
+          cart_token: 'cart-live',
+          pricing: { total: 449, total_payable: 449 },
+          line_items: [
+            {
+              id: '1',
+              product_id: '2',
+              quantity: 1,
+              title: 'Homemade Mango Pickle',
+              price: 399,
+            },
+          ],
+        },
+      },
+    })
+
+    expect(mapped!.phone).toBe('+919000000001')
+    expect(mapped!.marketingConsent).toBe(true)
+    expect(mapped!.shopifyCheckoutId).toBe('shopflo:tok-live')
+    expect(mapped!.lineItems).toHaveLength(1)
+    expect(mapped!.lineItems[0].title).toBe('Homemade Mango Pickle')
+    expect(mapped!.totalPrice).toBe(449)
+    expect(mapped!.abandonedCheckoutUrl).toContain('checkout.shopflo.co')
+  })
+
+  it('maps product page uiData and converts checkout-click cart paise', () => {
+    const pdp = mapShopfloEvent({
+      eventName: 'product_page_viewed',
+      eventPayload: {
+        userData: {
+          phone: '+919000000002',
+          marketingConsent: true,
+        },
+        uiData: {
+          productName: 'Katka Keri Pickle',
+          productPrice: '699.00',
+          productUrl: 'https://divyaprabhafoods.com/products/katka-keri',
+          productImage: 'https://cdn.shopify.com/katka.jpg',
+          pageUrl: 'https://divyaprabhafoods.com/products/katka-keri',
+        },
+      },
+    })
+    expect(pdp!.marketingConsent).toBe(true)
+    expect(pdp!.productName).toBe('Katka Keri Pickle')
+    expect(pdp!.productPrice).toBe('699.00')
+    expect(pdp!.productUrl).toContain('/products/katka-keri')
+
+    const clicked = mapShopfloEvent({
+      eventName: 'checkout_clicked',
+      eventPayload: {
+        tokenId: 'tok-click',
+        userData: { phone: '+919000000002', marketingConsent: true },
+        cart: {
+          currency: 'INR',
+          total_price: 39900,
+          line_items: [
+            {
+              title: 'Homemade Mango Pickle',
+              quantity: 1,
+              price: 39900,
+              product_id: '2',
+              variant_id: '3',
+            },
+          ],
+        },
+      },
+    })
+    expect(clicked!.lineItems[0].price).toBe(399)
+    expect(clicked!.totalPrice).toBe(399)
+    expect(clicked!.shopifyCheckoutId).toBe('shopflo:tok-click')
   })
 })

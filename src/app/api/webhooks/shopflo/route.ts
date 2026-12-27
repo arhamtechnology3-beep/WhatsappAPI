@@ -10,8 +10,9 @@ import { processShopfloWebhookPayload } from '@/lib/shopflo/process-event'
  *   URL: https://whatsapp.arhamtechnology.com/api/webhooks/shopflo
  *   Secret: SHOPFLO_WEBHOOK_SECRET (header X-ShopPass-Secret / Bearer / x-api-key)
  *
- * Rule: events with a mobile number upsert Contacts; checkout_abandoned /
- * order_completed also feed existing cart recovery.
+ * Rule: events with a mobile number upsert Contacts. Product / collection /
+ * store views start browse recovery. Cart and checkout events start cart
+ * recovery. order_completed marks matching checkouts recovered.
  */
 export async function POST(request: Request) {
   if (!verifyShopfloWebhookSecret(request)) {

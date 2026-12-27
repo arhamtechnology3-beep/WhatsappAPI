@@ -11,7 +11,8 @@ import { orderCoversCheckout } from '@/lib/shopify/recovery-conversion'
 import { toCustomerStoreUrl } from '@/lib/shopify/storefront-url'
 import { hasWhatsAppPhone } from '@/lib/whatsapp/phone-utils'
 import {
-  isCartAbandonEvent,
+  isBrowseRecoveryEvent,
+  isCartRecoveryEvent,
   isOrderCompletedEvent,
   mapShopfloEvent,
   type ShopfloMappedEvent,
@@ -39,9 +40,26 @@ async function resolveAccount(
   return getShopifyAccountContext(supabase, domain)
 }
 
+function contactHasMarketingConsent(contact: {
+  marketing_opt_in?: boolean | null
+  whatsapp_marketing_opt_in?: boolean | null
+  marketing_opt_out_at?: string | null
+}): boolean {
+  if (contact.marketing_opt_out_at) return false
+  return !!(contact.marketing_opt_in || contact.whatsapp_marketing_opt_in)
+}
+
+function recoveryCheckoutId(event: ShopfloMappedEvent): string | null {
+  if (event.shopifyCheckoutId) return event.shopifyCheckoutId
+  if (event.cartToken) return `shopflo:${event.cartToken}`
+  if (event.sessionId) return `shopflo:session:${event.sessionId}`
+  return null
+}
+
 /**
  * Ingest one Shopflo webhook payload.
- * Rule: phone required → upsert contact; abandon/order also drive cart recovery.
+ * Rule: phone required → upsert contact; browse and cart events also
+ * feed the existing WhatsApp recovery sequences.
  */
 export async function processShopfloWebhookPayload(
   supabase: SupabaseClient,
@@ -76,7 +94,7 @@ export async function processShopfloWebhookPayload(
     opts?.shopDomainHeader ?? null,
   )
 
-  // Only set marketing when Shop Pass explicitly consents — do not invent opt-in
+  // Shop Pass sends consent on userData.marketingConsent. Do not invent opt-in.
   const marketingOptIn = event.marketingConsent === true
 
   const contact = await matchOrCreateShopifyContact(supabase, accountId, userId, {
@@ -96,7 +114,11 @@ export async function processShopfloWebhookPayload(
     }
   }
 
-  if (isCartAbandonEvent(event.eventName)) {
+  const cartNeedsItems =
+    event.eventName === 'checkout_clicked' ||
+    event.eventName === 'added_to_cart_ui' ||
+    event.eventName === 'added_to_cart'
+  if (isCartRecoveryEvent(event.eventName) && (!cartNeedsItems || event.lineItems.length > 0)) {
     const checkoutResult = await upsertAbandonedCheckout(
       supabase,
       accountId,
@@ -123,13 +145,114 @@ export async function processShopfloWebhookPayload(
     }
   }
 
-  // Identity-only (page views / add-to-cart / checkout_clicked with phone)
+  if (isBrowseRecoveryEvent(event.eventName)) {
+    await startBrowseRecoveryFromShopflo(supabase, accountId, contact, event)
+  }
+
+  // Identity events (page views) still save the contact.
   await logWebhook(supabase, accountId, event, 'success')
   return {
     ok: true,
     eventName: event.eventName,
     contactId: contact.id,
   }
+}
+
+async function startBrowseRecoveryFromShopflo(
+  supabase: SupabaseClient,
+  accountId: string,
+  contact: {
+    id: string
+    phone?: string | null
+    marketing_opt_in?: boolean | null
+    whatsapp_marketing_opt_in?: boolean | null
+    marketing_opt_out_at?: string | null
+  },
+  event: ShopfloMappedEvent,
+): Promise<void> {
+  if (!hasWhatsAppPhone(contact.phone || event.phone)) return
+  if (event.marketingConsent !== true && !contactHasMarketingConsent(contact)) {
+    return
+  }
+
+  const productName =
+    event.productName ||
+    (event.eventName === 'product_page_viewed' ? null : event.pageTitle) ||
+    'handmade pickles'
+  if (!productName) return
+
+  const { data: activeSeq } = await supabase
+    .from('shopify_recovery_tracking')
+    .select('id, sequence_id, current_step, metadata, status')
+    .eq('contact_id', contact.id)
+    .eq('status', 'in_progress')
+    .limit(1)
+    .maybeSingle()
+
+  const productUrl = event.productUrl || event.pageUrl
+  const metadata = {
+    product_title: productName,
+    price: event.productPrice || undefined,
+    product_url: productUrl ? toCustomerStoreUrl(productUrl) : undefined,
+    image_url: event.productImage || undefined,
+    source: 'shopflo',
+    shopflo_event: event.eventName,
+  }
+
+  if (activeSeq?.id) {
+    const { data: sequence } = await supabase
+      .from('shopify_automation_sequences')
+      .select('id, trigger_type')
+      .eq('id', activeSeq.sequence_id)
+      .maybeSingle()
+    if (
+      sequence?.trigger_type === 'browse_abandoned' &&
+      activeSeq.current_step === 1 &&
+      event.eventName === 'product_page_viewed' &&
+      event.productName
+    ) {
+      await supabase
+        .from('shopify_recovery_tracking')
+        .update({
+          metadata: { ...(activeSeq.metadata || {}), ...metadata },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', activeSeq.id)
+    }
+    return
+  }
+
+  const { data: sequence } = await supabase
+    .from('shopify_automation_sequences')
+    .select('id, is_active')
+    .eq('account_id', accountId)
+    .eq('trigger_type', 'browse_abandoned')
+    .eq('is_active', true)
+    .maybeSingle()
+  if (!sequence) return
+
+  const { data: step } = await supabase
+    .from('shopify_automation_sequence_steps')
+    .select('id, delay_minutes_from_previous_step, meta_approval_status, is_active')
+    .eq('sequence_id', sequence.id)
+    .eq('step_order', 1)
+    .eq('is_active', true)
+    .eq('meta_approval_status', 'approved')
+    .maybeSingle()
+  if (!step) return
+
+  const delay = step.delay_minutes_from_previous_step ?? 90
+  const nextSendAt = new Date(Date.now() + delay * 60000).toISOString()
+
+  await supabase.from('shopify_recovery_tracking').insert({
+    account_id: accountId,
+    contact_id: contact.id,
+    sequence_id: sequence.id,
+    current_step: 1,
+    status: 'in_progress',
+    next_send_at: nextSendAt,
+    metadata,
+  })
 }
 
 async function upsertAbandonedCheckout(
@@ -139,15 +262,17 @@ async function upsertAbandonedCheckout(
   contact: { id: string; name?: string | null; phone?: string | null },
   event: ShopfloMappedEvent,
 ): Promise<{ checkoutId: string | null }> {
-  const checkoutId = event.shopifyCheckoutId
+  const checkoutId = recoveryCheckoutId(event)
   if (!checkoutId) {
-    console.warn('[shopflo-webhook] checkout_abandoned without checkout key')
+    console.warn('[shopflo-webhook] cart recovery event without checkout key')
     return { checkoutId: null }
   }
 
   const abandonedUrl = event.abandonedCheckoutUrl
     ? toCustomerStoreUrl(event.abandonedCheckoutUrl)
-    : null
+    : event.productUrl
+      ? toCustomerStoreUrl(event.productUrl)
+      : null
   const lineItems = event.lineItems
   const totalPrice = event.totalPrice
   const currency = event.currency

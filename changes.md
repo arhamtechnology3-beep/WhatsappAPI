@@ -1,5 +1,22 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2026-12-27 19:30] Feat (Shopflo) — browse + cart recovery from Shop Pass events
+
+### Objective
+- Identified Shop Pass visitors were saved as CRM contacts, but page views did not start browse recovery, and abandoned-checkout rows were missing product and amount.
+- Shop Pass sends `userData.marketingConsent`, which the mapper ignored, so new contacts were stored without WhatsApp marketing opt-in and recovery templates could not send.
+
+### Fixes
+- Read consent from `userData.marketingConsent` as well as `customer.marketing_consent`.
+- Read line items, totals, and checkout ids from nested `checkout`, `cart`, and `payment`. Checkout-click cart prices are converted from paise to rupees.
+- `product_page_viewed`, `collection_page_viewed`, and `store_page_view` enroll the existing browse-abandonment sequence when consent is present.
+- `added_to_cart`, `checkout_clicked`, `checkout_initiated`, and `checkout_abandoned` upsert the cart and start the existing cart-recovery sequence.
+- Checkout events share one row via ShopFlo `tokenId`.
+
+### Files
+- `src/lib/shopflo/{map-event,process-event}.ts` (+ tests)
+- `src/app/api/webhooks/shopflo/route.ts`
+
 ## [2026-12-21 18:45] Fix (WhatsApp) — no phone greetings; tight cart; cap other marketing
 
 ### Objective & Fixes

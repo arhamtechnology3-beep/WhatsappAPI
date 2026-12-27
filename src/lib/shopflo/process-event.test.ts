@@ -151,4 +151,97 @@ describe('processShopfloWebhookPayload', () => {
     )
     expect(supabase.from).toHaveBeenCalledWith('shopify_checkouts')
   })
+
+  it('reads Shop Pass userData consent and starts browse recovery', async () => {
+    const inserts: Record<string, unknown>[] = []
+    const supabase = {
+      from: vi.fn((table: string) => {
+        const api: Record<string, unknown> = {}
+        const self = () => api
+        for (const m of ['select', 'eq', 'neq', 'gte', 'in', 'order', 'update', 'limit']) {
+          api[m] = vi.fn(self)
+        }
+        api.insert = vi.fn((row: Record<string, unknown>) => {
+          inserts.push({ table, ...row })
+          return api
+        })
+        api.upsert = vi.fn(self)
+        api.maybeSingle = vi.fn(async () => {
+          if (table === 'shopify_automation_sequences') {
+            return { data: { id: 'seq-browse', is_active: true, trigger_type: 'browse_abandoned' } }
+          }
+          if (table === 'shopify_automation_sequence_steps') {
+            return {
+              data: {
+                id: 'step-1',
+                delay_minutes_from_previous_step: 90,
+                meta_approval_status: 'approved',
+                is_active: true,
+              },
+            }
+          }
+          return { data: null }
+        })
+        api.then = (resolve: (v: unknown) => unknown) =>
+          Promise.resolve({ data: null, error: null }).then(resolve)
+        return api
+      }),
+    } as unknown as import('@supabase/supabase-js').SupabaseClient
+
+    matchOrCreateShopifyContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Ada',
+      phone: '919000000000',
+      marketing_opt_in: true,
+    })
+
+    const result = await processShopfloWebhookPayload(supabase, {
+      eventName: 'product_page_viewed',
+      eventPayload: {
+        userData: {
+          phone: '+919820368269',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          marketingConsent: true,
+        },
+        uiData: {
+          productName: 'Katka Keri Pickle',
+          productPrice: '699.00',
+          productUrl: 'https://divyaprabhafoods.com/products/katka-keri',
+        },
+      },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(matchOrCreateShopifyContact).toHaveBeenCalledWith(
+      supabase,
+      'acc-1',
+      'user-1',
+      expect.objectContaining({ marketing_opt_in: true }),
+    )
+    expect(inserts.some((row) => row.table === 'shopify_recovery_tracking')).toBe(true)
+    const tracking = inserts.find((row) => row.table === 'shopify_recovery_tracking')
+    expect(tracking?.metadata).toMatchObject({
+      product_title: 'Katka Keri Pickle',
+      source: 'shopflo',
+    })
+  })
+
+  it('starts cart recovery from nested checkout_initiated items', async () => {
+    const supabase = makeSupabase()
+    const result = await processShopfloWebhookPayload(supabase, {
+      eventName: 'checkout_initiated',
+      eventPayload: {
+        checkoutId: 'chk-init',
+        userData: { phone: '+919820368269', marketingConsent: true },
+        payment: { total_price: 449 },
+        checkout: {
+          checkoutId: 'chk-init',
+          line_items: [{ title: 'Chhundo', quantity: 1, price: 399, product_id: '9' }],
+        },
+      },
+    })
+    expect(result.checkoutId).toBe('shopflo:chk-init')
+    expect(initializeCheckoutRecoverySequence).toHaveBeenCalled()
+  })
 })

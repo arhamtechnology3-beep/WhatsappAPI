@@ -7,6 +7,11 @@ const initializeCheckoutRecoverySequence = vi.fn()
 const moveDealToStageName = vi.fn()
 const getShopifyAccountContext = vi.fn()
 const paidCartShouldNotNudge = vi.fn()
+const tagShopfloContact = vi.fn()
+
+vi.mock('./tag', () => ({
+  tagShopfloContact: (...args: unknown[]) => tagShopfloContact(...args),
+}))
 
 vi.mock('@/lib/shopify/shopify-helper', () => ({
   getShopifyAccountContext: (...args: unknown[]) =>
@@ -69,6 +74,7 @@ describe('processShopfloWebhookPayload', () => {
     paidCartShouldNotNudge.mockResolvedValue(false)
     initializeCheckoutRecoverySequence.mockResolvedValue(undefined)
     moveDealToStageName.mockResolvedValue(undefined)
+    tagShopfloContact.mockResolvedValue(undefined)
   })
 
   it('skips when no phone', async () => {
@@ -78,6 +84,17 @@ describe('processShopfloWebhookPayload', () => {
     })
     expect(result).toMatchObject({ ok: true, skipped: true, reason: 'no_phone' })
     expect(matchOrCreateShopifyContact).not.toHaveBeenCalled()
+    expect(tagShopfloContact).not.toHaveBeenCalled()
+  })
+
+  it('keeps processing when tagging fails', async () => {
+    tagShopfloContact.mockRejectedValue(new Error('db down'))
+    const result = await processShopfloWebhookPayload(makeSupabase(), {
+      event_name: 'login_completed',
+      phone: '+919000000000',
+    })
+    expect(result).toMatchObject({ ok: true, contactId: 'contact-1' })
+    expect(tagShopfloContact).toHaveBeenCalled()
   })
 
   it('upserts contact for identity event with phone and no invent opt-in', async () => {
@@ -103,6 +120,12 @@ describe('processShopfloWebhookPayload', () => {
       }),
     )
     expect(createOrUpdateShopifyDeal).not.toHaveBeenCalled()
+    expect(tagShopfloContact).toHaveBeenCalledWith(
+      supabase,
+      'acc-1',
+      'user-1',
+      'contact-1',
+    )
   })
 
   it('passes marketing_opt_in true when consent is true', async () => {

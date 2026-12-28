@@ -1,5 +1,15 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2026-12-28 18:16] Feat (Shopflo) — tag webhook contacts as shopflo
+
+### Objective & Fixes
+- Every contact received through `POST /api/webhooks/shopflo` gets the `shopflo` tag, so these leads can be filtered on Contacts.
+- The tag is created on the account if missing and reused afterwards. A tagging failure does not block the webhook.
+
+### Files Modified
+- `src/lib/shopflo/tag.ts` (+ test), `src/lib/shopflo/process-event.ts` (+ test)
+- `src/lib/shopflo/map-event.ts` (unused variable removed)
+
 ## [2026-12-27 19:30] Feat (Shopflo) — browse + cart recovery from Shop Pass events
 
 ### Objective

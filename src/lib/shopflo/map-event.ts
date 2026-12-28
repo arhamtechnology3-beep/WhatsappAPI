@@ -320,7 +320,6 @@ function extractCheckoutKey(body: Record<string, unknown>): {
   shopifyCheckoutId: string | null
 } {
   const checkout = checkoutRecord(body)
-  const ui = uiRecord(body)
   const checkoutId = firstString(
     body.checkout_id,
     body.checkoutId,

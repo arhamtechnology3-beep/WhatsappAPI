@@ -17,6 +17,7 @@ import {
   mapShopfloEvent,
   type ShopfloMappedEvent,
 } from './map-event'
+import { tagShopfloContact } from './tag'
 
 export type ProcessShopfloResult = {
   ok: boolean
@@ -112,6 +113,15 @@ export async function processShopfloWebhookPayload(
       reason: 'contact_unresolved',
       eventName: event.eventName,
     }
+  }
+
+  try {
+    await tagShopfloContact(supabase, accountId, userId, contact.id)
+  } catch (err) {
+    console.warn(
+      '[shopflo-webhook] tag failed:',
+      err instanceof Error ? err.message : err,
+    )
   }
 
   const cartNeedsItems =

@@ -142,6 +142,19 @@ describe('ownerOrderAlertParams', () => {
     expect(ownerOrderSource(payload)).toBe('facebook / paid')
     expect(ownerOrderTags(payload)).toBe('Magic, upi')
     expect(ownerOrderSource({ source_name: 'Created by Shopflo' })).toBe('Created by Shopflo')
+    expect(
+      ownerOrderSource({
+        source_name: 'Created by Shopflo',
+        note_attributes: [{ name: 'rzp_3p_utm', value: 'utm_source:google||utm_medium:organic' }],
+      }),
+    ).toBe('google / organic')
+    expect(
+      ownerOrderTags({
+        tags: 'Magic, upi',
+        customer: { tags: 'magic-checkout-abandoner' },
+      }),
+    ).toBe('Magic, upi, magic-checkout-abandoner')
+    expect(ownerOrderTags({ tags: 'Magic, upi' }, ['shopflo'])).toBe('Magic, upi, shopflo')
   })
 
   it('labels COD and never sends empty or multi-line values', () => {

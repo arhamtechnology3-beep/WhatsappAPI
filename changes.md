@@ -3,7 +3,7 @@
 ## [2026-12-31 14:55] Feat (Orders) — source and tags on owner new-order alerts
 
 ### Objective & Fixes
-- Owner new-order WhatsApp now includes the order **source** (utm / Shopflo / online store) and Shopify **tags**.
+- Owner new-order WhatsApp now includes the order **source** (utm / Shopflo / online store) and **tags** (Shopify order tags, customer tags, and CRM tags such as shopflo).
 - `wacrm_owner_new_order_v4` has dedicated Source and Tags lines. Until Meta approves it, those two values are appended to Ship to on the current approved template.
 
 ### Files Modified

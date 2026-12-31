@@ -187,38 +187,93 @@ function hostOf(raw: string): string {
   }
 }
 
+function usableUtm(source?: string): boolean {
+  return !!source && !/^\(?(direct|none)\)?$/i.test(source)
+}
+
+/** Razorpay stores `utm_source:facebook||utm_medium:paid` on the order. */
+function utmFromPacked(raw?: string): { source: string; medium: string } {
+  const out = { source: '', medium: '' }
+  if (!raw) return out
+  for (const part of raw.split('||')) {
+    const [key, ...rest] = part.split(':')
+    const value = rest.join(':').trim()
+    if (key.trim() === 'utm_source') out.source = value
+    if (key.trim() === 'utm_medium') out.medium = value
+  }
+  return out
+}
+
+function formatSource(source: string, medium?: string): string {
+  return medium && !/^\(?(direct|none)\)?$/i.test(medium) ? `${source} / ${medium}` : source
+}
+
 /** Traffic / checkout source owners can read. Numeric app ids are not useful. */
 export function ownerOrderSource(payload: unknown): string {
   const order = rec(payload)
   const notes = noteMap(order)
-  const utmSource = notes.utm_source
-  const utmMedium = notes.utm_medium
-  if (utmSource && !/^\(?(direct|none)\)?$/i.test(utmSource)) {
-    return utmMedium ? `${utmSource} / ${utmMedium}` : utmSource
-  }
+  const packed = utmFromPacked(notes.rzp_3p_utm)
+  const utmSource = notes.utm_source || packed.source
+  const utmMedium = notes.utm_medium || packed.medium
+  if (usableUtm(utmSource)) return formatSource(utmSource, utmMedium)
   const tracked = notes.dp_last_source || notes.dp_first_source
   if (tracked) return tracked
   const sourceName = str(order.source_name)
   if (sourceName && !/^\d+$/.test(sourceName)) {
     return sourceName.toLowerCase() === 'web' ? 'Online store' : sourceName
   }
-  const referring = str(order.referring_site)
+  const referring = str(order.referring_site) || notes.dp_last_referrer || notes.dp_first_referrer
   if (referring) return hostOf(referring)
   if (notes['paid via']) return notes['paid via']
-  if (utmSource) return utmMedium ? `${utmSource} / ${utmMedium}` : utmSource
+  if (utmSource) return formatSource(utmSource, utmMedium)
   return 'Online store'
 }
 
-/** Shopify order tags, without payment-id noise. */
-export function ownerOrderTags(payload: unknown): string {
-  const order = rec(payload)
-  const customer = rec(order.customer)
-  const raw = str(order.tags) || str(customer.tags)
-  const tags = raw
+function splitTags(raw: string): string[] {
+  return raw
     .split(',')
     .map((tag) => tag.trim())
     .filter((tag) => tag && !/^pg:/i.test(tag))
+}
+
+/** Shopify order tags, customer tags, and any CRM tags, without payment-id noise. */
+export function ownerOrderTags(payload: unknown, extraTags: string[] = []): string {
+  const order = rec(payload)
+  const customer = rec(order.customer)
+  const seen = new Set<string>()
+  const tags: string[] = []
+  for (const tag of [...splitTags(str(order.tags)), ...splitTags(str(customer.tags)), ...extraTags]) {
+    const key = tag.toLowerCase()
+    if (!tag || seen.has(key)) continue
+    seen.add(key)
+    tags.push(tag)
+  }
   return tags.join(', ')
+}
+
+async function crmTagsForShopifyOrder(
+  db: SupabaseClient,
+  accountId: string,
+  shopifyOrderId: string,
+): Promise<string[]> {
+  const { data: order } = await db
+    .from('shopify_orders')
+    .select('contact_id')
+    .eq('account_id', accountId)
+    .eq('shopify_order_id', shopifyOrderId)
+    .maybeSingle()
+  if (!order?.contact_id) return []
+  const { data: links } = await db
+    .from('contact_tags')
+    .select('tags(name)')
+    .eq('contact_id', order.contact_id)
+  const names: string[] = []
+  for (const link of links || []) {
+    const tag = (link as { tags?: { name?: string } | { name?: string }[] | null }).tags
+    const name = Array.isArray(tag) ? tag[0]?.name : tag?.name
+    if (name) names.push(name)
+  }
+  return names
 }
 
 export function ownerOrderAlertParams(
@@ -411,7 +466,16 @@ export async function enqueueOwnerOrderAlerts(
       console.warn(`[owner-order-alert] no approved owner template; skipped order ${args.shopifyOrderId}`)
       return jobIds
     }
-    const orderParams = ownerParamsForTemplate(templateName, args.params)
+    const crmTags = await crmTagsForShopifyOrder(db, args.accountId, args.shopifyOrderId)
+    const params = [...args.params]
+    if (crmTags.length) {
+      const merged = ownerOrderTags(
+        { tags: params[8] && params[8] !== '-' ? params[8] : '', customer: { tags: '' } },
+        crmTags,
+      )
+      params[8] = merged || '-'
+    }
+    const orderParams = ownerParamsForTemplate(templateName, params)
 
     for (const owner of ownerAlertRecipients()) {
       const { phone } = owner

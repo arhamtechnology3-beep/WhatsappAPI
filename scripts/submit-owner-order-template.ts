@@ -3,16 +3,16 @@
  * it in message_templates. Alerts start once Meta approves it (the
  * template status webhook / 15-min sync flips the row to APPROVED).
  *
- *   npx tsx scripts/submit-owner-order-template.ts <accountId> [v1|v2|v3]   (default v3)
+ *   npx tsx scripts/submit-owner-order-template.ts <accountId> [v1|v2|v3|v4]   (default v4)
  */
 import { config } from 'dotenv'
 config({ path: '.env.local' })
 
 async function main() {
   const accountId = process.argv[2]
-  const version = process.argv[3] || 'v3'
-  if (!accountId || !['v1', 'v2', 'v3'].includes(version)) {
-    throw new Error('usage: submit-owner-order-template.ts <accountId> [v1|v2|v3]')
+  const version = process.argv[3] || 'v4'
+  if (!accountId || !['v1', 'v2', 'v3', 'v4'].includes(version)) {
+    throw new Error('usage: submit-owner-order-template.ts <accountId> [v1|v2|v3|v4]')
   }
 
   const { createClient } = await import('@supabase/supabase-js')
@@ -21,14 +21,21 @@ async function main() {
   type MetaComponent = import('../src/lib/whatsapp/template-components').MetaComponent
   const alert = await import('../src/lib/shopify/owner-order-alert')
   const template =
-    version === 'v3'
+    version === 'v4'
       ? {
-          name: alert.OWNER_ORDER_TEMPLATE_V3,
-          body: alert.OWNER_ORDER_TEMPLATE_V3_BODY,
-          sample: alert.OWNER_ORDER_TEMPLATE_V3_SAMPLE,
-          footer: alert.OWNER_ORDER_TEMPLATE_V3_FOOTER as string | null,
+          name: alert.OWNER_ORDER_TEMPLATE_V4,
+          body: alert.OWNER_ORDER_TEMPLATE_V4_BODY,
+          sample: alert.OWNER_ORDER_TEMPLATE_V4_SAMPLE,
+          footer: alert.OWNER_ORDER_TEMPLATE_V4_FOOTER as string | null,
         }
-      : version === 'v2'
+      : version === 'v3'
+        ? {
+            name: alert.OWNER_ORDER_TEMPLATE_V3,
+            body: alert.OWNER_ORDER_TEMPLATE_V3_BODY,
+            sample: alert.OWNER_ORDER_TEMPLATE_V3_SAMPLE,
+            footer: alert.OWNER_ORDER_TEMPLATE_V3_FOOTER as string | null,
+          }
+        : version === 'v2'
         ? {
             name: alert.OWNER_ORDER_TEMPLATE_V2,
             body: alert.OWNER_ORDER_TEMPLATE_V2_BODY,

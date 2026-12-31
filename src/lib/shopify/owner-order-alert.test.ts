@@ -9,11 +9,17 @@ import {
   OWNER_ORDER_TEMPLATE_V3,
   OWNER_ORDER_TEMPLATE_V3_BODY,
   OWNER_ORDER_TEMPLATE_V3_SAMPLE,
+  OWNER_ORDER_TEMPLATE_V4,
+  OWNER_ORDER_TEMPLATE_V4_BODY,
+  OWNER_ORDER_TEMPLATE_V4_SAMPLE,
   decorateOwnerOrderParams,
   isStoreOwnerPhone,
   ownerAlertPhones,
   ownerAlertRecipients,
   ownerOrderAlertParams,
+  ownerOrderSource,
+  ownerOrderTags,
+  ownerParamsForTemplate,
   pickOwnerTemplate,
 } from './owner-order-alert'
 
@@ -74,12 +80,21 @@ describe('ownerAlertRecipients', () => {
 })
 
 describe('pickOwnerTemplate', () => {
-  it('prefers the approved emoji v3, then v2, then v1', () => {
+  it('prefers the approved source/tag v4, then emoji v3, then v2, then v1', () => {
     expect(
       pickOwnerTemplate([
         { name: OWNER_ORDER_TEMPLATE, status: 'APPROVED' },
         { name: OWNER_ORDER_TEMPLATE_V2, status: 'APPROVED' },
         { name: OWNER_ORDER_TEMPLATE_V3, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V4, status: 'APPROVED' },
+      ]),
+    ).toBe(OWNER_ORDER_TEMPLATE_V4)
+    expect(
+      pickOwnerTemplate([
+        { name: OWNER_ORDER_TEMPLATE, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V2, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V3, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V4, status: 'PENDING' },
       ]),
     ).toBe(OWNER_ORDER_TEMPLATE_V3)
     expect(
@@ -109,7 +124,24 @@ describe('ownerOrderAlertParams', () => {
       '₹718.20',
       'Paid online',
       'Sai Villa, 20 Union Park, Sion Trombay Road,, Chembur, Mumbai, Maharashtra 400071',
+      'Online store',
+      '-',
     ])
+  })
+
+  it('reads traffic source and Shopify order tags', () => {
+    const payload = {
+      ...order1017,
+      source_name: '397259931649',
+      tags: 'Magic, upi, pg:pay_123',
+      note_attributes: [
+        { name: 'utm_source', value: 'facebook' },
+        { name: 'utm_medium', value: 'paid' },
+      ],
+    }
+    expect(ownerOrderSource(payload)).toBe('facebook / paid')
+    expect(ownerOrderTags(payload)).toBe('Magic, upi')
+    expect(ownerOrderSource({ source_name: 'Created by Shopflo' })).toBe('Created by Shopflo')
   })
 
   it('labels COD and never sends empty or multi-line values', () => {
@@ -122,6 +154,8 @@ describe('ownerOrderAlertParams', () => {
     expect(params[0]).toBe('#1020')
     expect(params[5]).toBe('Cash on Delivery')
     expect(params[6]).toBe('Flat 2 Tower B, Pune')
+    expect(params[7]).toBe('Online store')
+    expect(params[8]).toBe('-')
     for (const p of params) {
       expect(p.length).toBeGreaterThan(0)
       expect(p).not.toMatch(/[\n\t]| {4,}/)
@@ -166,6 +200,24 @@ describe('decorateOwnerOrderParams', () => {
       'Sai Villa, 20 Union Park, Sion Trombay Road,, Chembur, Mumbai, Maharashtra 400071',
     ])
   })
+
+  it('appends source and tags until the v4 template is approved', () => {
+    const params = ownerOrderAlertParams({
+      ...order1017,
+      tags: 'Magic, upi',
+      note_attributes: [
+        { name: 'utm_source', value: 'google' },
+        { name: 'utm_medium', value: 'Organic' },
+      ],
+    })
+    expect(ownerParamsForTemplate(OWNER_ORDER_TEMPLATE_V2, params)[6]).toContain(
+      '📣 Source: google / Organic | 🏷️ Tags: Magic, upi',
+    )
+    expect(ownerParamsForTemplate(OWNER_ORDER_TEMPLATE_V4, params).slice(7)).toEqual([
+      '📣 google / Organic',
+      '🏷️ Magic, upi',
+    ])
+  })
 })
 
 describe('owner template', () => {
@@ -174,6 +226,7 @@ describe('owner template', () => {
       [OWNER_ORDER_TEMPLATE_BODY, OWNER_ORDER_TEMPLATE_SAMPLE],
       [OWNER_ORDER_TEMPLATE_V2_BODY, OWNER_ORDER_TEMPLATE_V2_SAMPLE],
       [OWNER_ORDER_TEMPLATE_V3_BODY, OWNER_ORDER_TEMPLATE_V3_SAMPLE],
+      [OWNER_ORDER_TEMPLATE_V4_BODY, OWNER_ORDER_TEMPLATE_V4_SAMPLE],
     ] as const) {
       const vars = body.match(/\{\{\d+\}\}/g) ?? []
       expect(vars).toHaveLength(sample.length)
@@ -183,5 +236,7 @@ describe('owner template', () => {
     expect(OWNER_ORDER_TEMPLATE_V2_SAMPLE[0]).toBe('Vidhi')
     expect(OWNER_ORDER_TEMPLATE_V3_BODY).toContain('🧾 Order:')
     expect(OWNER_ORDER_TEMPLATE_V3_BODY).toContain('📦 Please pack')
+    expect(OWNER_ORDER_TEMPLATE_V4_BODY).toContain('📣 Source:')
+    expect(OWNER_ORDER_TEMPLATE_V4_BODY).toContain('🏷️ Tags:')
   })
 })

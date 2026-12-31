@@ -8,6 +8,8 @@ export const OWNER_ORDER_TEMPLATE = 'wacrm_owner_new_order_v1'
 export const OWNER_ORDER_TEMPLATE_V2 = 'wacrm_owner_new_order_v2'
 /** v3 keeps the v2 variables and adds a packing emoji on every order line. */
 export const OWNER_ORDER_TEMPLATE_V3 = 'wacrm_owner_new_order_v3'
+/** v4 adds Source and Tags as their own lines. */
+export const OWNER_ORDER_TEMPLATE_V4 = 'wacrm_owner_new_order_v4'
 
 const DEFAULT_OWNER_RECIPIENTS =
   'Vidhi:9004300378,Naman Boss:9029498911,Jesal:9769104020,Ashvin:9820368269,Sukesha:9930409074'
@@ -80,6 +82,31 @@ export const OWNER_ORDER_TEMPLATE_V3_SAMPLE = [
   OWNER_ORDER_TEMPLATE_SAMPLE[6],
 ]
 
+export const OWNER_ORDER_TEMPLATE_V4_BODY = [
+  '🎉 Hi {{1}}, a new order just came in on DivyaPrabha Foods! 🛒',
+  '',
+  '🧾 Order: {{2}}',
+  '👤 Customer: {{3}}',
+  '📱 Mobile: {{4}}',
+  '🫙 Items: {{5}}',
+  '💰 Total: {{6}}',
+  'Payment: {{7}}',
+  '📍 Ship to: {{8}}',
+  '📣 Source: {{9}}',
+  '🏷️ Tags: {{10}}',
+  '',
+  '📦 Please pack this order and dispatch it within 24 hours. ⏰',
+  '💬 Reply here if anything about the order is unclear. 🙏',
+].join('\n')
+
+export const OWNER_ORDER_TEMPLATE_V4_FOOTER = 'DivyaPrabha Foods order alert'
+
+export const OWNER_ORDER_TEMPLATE_V4_SAMPLE = [
+  ...OWNER_ORDER_TEMPLATE_V3_SAMPLE,
+  'facebook / paid',
+  'Magic, upi',
+]
+
 export interface OwnerRecipient {
   name: string
   phone: string
@@ -139,6 +166,61 @@ function paymentLabel(order: Rec): string {
   return status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ')
 }
 
+function noteMap(order: Rec): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!Array.isArray(order.note_attributes)) return out
+  for (const row of order.note_attributes) {
+    const item = rec(row)
+    const name = str(item.name).toLowerCase()
+    const value = str(item.value)
+    if (name && value) out[name] = value
+  }
+  return out
+}
+
+function hostOf(raw: string): string {
+  try {
+    const url = new URL(raw.startsWith('http') ? raw : `https://${raw}`)
+    return url.hostname.replace(/^www\./, '')
+  } catch {
+    return raw
+  }
+}
+
+/** Traffic / checkout source owners can read. Numeric app ids are not useful. */
+export function ownerOrderSource(payload: unknown): string {
+  const order = rec(payload)
+  const notes = noteMap(order)
+  const utmSource = notes.utm_source
+  const utmMedium = notes.utm_medium
+  if (utmSource && !/^\(?(direct|none)\)?$/i.test(utmSource)) {
+    return utmMedium ? `${utmSource} / ${utmMedium}` : utmSource
+  }
+  const tracked = notes.dp_last_source || notes.dp_first_source
+  if (tracked) return tracked
+  const sourceName = str(order.source_name)
+  if (sourceName && !/^\d+$/.test(sourceName)) {
+    return sourceName.toLowerCase() === 'web' ? 'Online store' : sourceName
+  }
+  const referring = str(order.referring_site)
+  if (referring) return hostOf(referring)
+  if (notes['paid via']) return notes['paid via']
+  if (utmSource) return utmMedium ? `${utmSource} / ${utmMedium}` : utmSource
+  return 'Online store'
+}
+
+/** Shopify order tags, without payment-id noise. */
+export function ownerOrderTags(payload: unknown): string {
+  const order = rec(payload)
+  const customer = rec(order.customer)
+  const raw = str(order.tags) || str(customer.tags)
+  const tags = raw
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter((tag) => tag && !/^pg:/i.test(tag))
+  return tags.join(', ')
+}
+
 export function ownerOrderAlertParams(
   payload: unknown,
   fallback: { customerName?: string; phone?: string } = {},
@@ -181,6 +263,8 @@ export function ownerOrderAlertParams(
     param(totalLabel),
     param(paymentLabel(order)),
     param(shipTo),
+    param(ownerOrderSource(order)),
+    param(ownerOrderTags(order)),
   ]
 }
 
@@ -216,6 +300,28 @@ export function decorateOwnerOrderParams(
     paid,
     withEmoji('📍', shipTo),
   ]
+}
+
+/** v4 has Source/Tags lines. Older approved templates append them to Ship to. */
+export function ownerParamsForTemplate(templateName: string, params: string[]): string[] {
+  const core = params.slice(0, 7)
+  const source = params[7] || '-'
+  const tags = params[8] || '-'
+  if (templateName === OWNER_ORDER_TEMPLATE_V4) {
+    return [
+      ...decorateOwnerOrderParams(core, { bodyHasFieldEmojis: true }),
+      withEmoji('📣', source),
+      withEmoji('🏷️', tags),
+    ]
+  }
+  const decorated = decorateOwnerOrderParams(core, {
+    bodyHasFieldEmojis: templateName === OWNER_ORDER_TEMPLATE_V3,
+  })
+  decorated[6] = param(
+    `${decorated[6] || '-'} | 📣 Source: ${source} | 🏷️ Tags: ${tags}`,
+    500,
+  )
+  return decorated
 }
 
 async function ownerContactId(
@@ -273,6 +379,7 @@ export function pickOwnerTemplate(
   const approved = new Set(
     statuses.filter((t) => String(t.status || '').toUpperCase() === 'APPROVED').map((t) => t.name),
   )
+  if (approved.has(OWNER_ORDER_TEMPLATE_V4)) return OWNER_ORDER_TEMPLATE_V4
   if (approved.has(OWNER_ORDER_TEMPLATE_V3)) return OWNER_ORDER_TEMPLATE_V3
   if (approved.has(OWNER_ORDER_TEMPLATE_V2)) return OWNER_ORDER_TEMPLATE_V2
   if (approved.has(OWNER_ORDER_TEMPLATE)) return OWNER_ORDER_TEMPLATE
@@ -293,15 +400,18 @@ export async function enqueueOwnerOrderAlerts(
       .from('message_templates')
       .select('name, status')
       .eq('account_id', args.accountId)
-      .in('name', [OWNER_ORDER_TEMPLATE, OWNER_ORDER_TEMPLATE_V2, OWNER_ORDER_TEMPLATE_V3])
+      .in('name', [
+        OWNER_ORDER_TEMPLATE,
+        OWNER_ORDER_TEMPLATE_V2,
+        OWNER_ORDER_TEMPLATE_V3,
+        OWNER_ORDER_TEMPLATE_V4,
+      ])
     const templateName = pickOwnerTemplate(templates || [])
     if (!templateName) {
       console.warn(`[owner-order-alert] no approved owner template; skipped order ${args.shopifyOrderId}`)
       return jobIds
     }
-    const orderParams = decorateOwnerOrderParams(args.params, {
-      bodyHasFieldEmojis: templateName === OWNER_ORDER_TEMPLATE_V3,
-    })
+    const orderParams = ownerParamsForTemplate(templateName, args.params)
 
     for (const owner of ownerAlertRecipients()) {
       const { phone } = owner

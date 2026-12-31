@@ -6,6 +6,10 @@ import {
   OWNER_ORDER_TEMPLATE_V2,
   OWNER_ORDER_TEMPLATE_V2_BODY,
   OWNER_ORDER_TEMPLATE_V2_SAMPLE,
+  OWNER_ORDER_TEMPLATE_V3,
+  OWNER_ORDER_TEMPLATE_V3_BODY,
+  OWNER_ORDER_TEMPLATE_V3_SAMPLE,
+  decorateOwnerOrderParams,
   isStoreOwnerPhone,
   ownerAlertPhones,
   ownerAlertRecipients,
@@ -70,11 +74,19 @@ describe('ownerAlertRecipients', () => {
 })
 
 describe('pickOwnerTemplate', () => {
-  it('prefers the approved v2, falls back to an approved v1', () => {
+  it('prefers the approved emoji v3, then v2, then v1', () => {
     expect(
       pickOwnerTemplate([
         { name: OWNER_ORDER_TEMPLATE, status: 'APPROVED' },
         { name: OWNER_ORDER_TEMPLATE_V2, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V3, status: 'APPROVED' },
+      ]),
+    ).toBe(OWNER_ORDER_TEMPLATE_V3)
+    expect(
+      pickOwnerTemplate([
+        { name: OWNER_ORDER_TEMPLATE, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V2, status: 'APPROVED' },
+        { name: OWNER_ORDER_TEMPLATE_V3, status: 'PENDING' },
       ]),
     ).toBe(OWNER_ORDER_TEMPLATE_V2)
     expect(
@@ -125,11 +137,43 @@ describe('ownerOrderAlertParams', () => {
   })
 })
 
+describe('decorateOwnerOrderParams', () => {
+  it('puts a packing emoji on every v2 value, and marks COD separately', () => {
+    expect(decorateOwnerOrderParams(ownerOrderAlertParams(order1017))).toEqual([
+      '🧾 DP/26/1017',
+      '👤 Sudha Balachandran',
+      '📱 +91 98215 14956',
+      '🫙 Gunda Keri | Lasode ka Achar (250 g) × 1, Gor Keri | Jaggery Mango Achar (250 g) × 1',
+      '💰 ₹718.20',
+      '💳 Paid online',
+      '📍 Sai Villa, 20 Union Park, Sion Trombay Road,, Chembur, Mumbai, Maharashtra 400071',
+    ])
+    expect(
+      decorateOwnerOrderParams(['#1020', 'Asha', '+91 98200 12345', 'Keri × 1', '₹499.00', 'Cash on Delivery', 'Pune'])[5],
+    ).toBe('💵 Cash on Delivery')
+  })
+
+  it('leaves v3 labels to the template and only marks payment', () => {
+    expect(
+      decorateOwnerOrderParams(ownerOrderAlertParams(order1017), { bodyHasFieldEmojis: true }),
+    ).toEqual([
+      'DP/26/1017',
+      'Sudha Balachandran',
+      '+91 98215 14956',
+      'Gunda Keri | Lasode ka Achar (250 g) × 1, Gor Keri | Jaggery Mango Achar (250 g) × 1',
+      '₹718.20',
+      '💳 Paid online',
+      'Sai Villa, 20 Union Park, Sion Trombay Road,, Chembur, Mumbai, Maharashtra 400071',
+    ])
+  })
+})
+
 describe('owner template', () => {
   it('has one sample per variable and does not start or end with a variable', () => {
     for (const [body, sample] of [
       [OWNER_ORDER_TEMPLATE_BODY, OWNER_ORDER_TEMPLATE_SAMPLE],
       [OWNER_ORDER_TEMPLATE_V2_BODY, OWNER_ORDER_TEMPLATE_V2_SAMPLE],
+      [OWNER_ORDER_TEMPLATE_V3_BODY, OWNER_ORDER_TEMPLATE_V3_SAMPLE],
     ] as const) {
       const vars = body.match(/\{\{\d+\}\}/g) ?? []
       expect(vars).toHaveLength(sample.length)
@@ -137,5 +181,7 @@ describe('owner template', () => {
       expect(body.trim().endsWith('}}')).toBe(false)
     }
     expect(OWNER_ORDER_TEMPLATE_V2_SAMPLE[0]).toBe('Vidhi')
+    expect(OWNER_ORDER_TEMPLATE_V3_BODY).toContain('🧾 Order:')
+    expect(OWNER_ORDER_TEMPLATE_V3_BODY).toContain('📦 Please pack')
   })
 })

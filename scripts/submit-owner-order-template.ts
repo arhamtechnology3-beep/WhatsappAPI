@@ -3,16 +3,16 @@
  * it in message_templates. Alerts start once Meta approves it (the
  * template status webhook / 15-min sync flips the row to APPROVED).
  *
- *   npx tsx scripts/submit-owner-order-template.ts <accountId> [v1|v2]   (default v2)
+ *   npx tsx scripts/submit-owner-order-template.ts <accountId> [v1|v2|v3]   (default v3)
  */
 import { config } from 'dotenv'
 config({ path: '.env.local' })
 
 async function main() {
   const accountId = process.argv[2]
-  const version = process.argv[3] || 'v2'
-  if (!accountId || !['v1', 'v2'].includes(version)) {
-    throw new Error('usage: submit-owner-order-template.ts <accountId> [v1|v2]')
+  const version = process.argv[3] || 'v3'
+  if (!accountId || !['v1', 'v2', 'v3'].includes(version)) {
+    throw new Error('usage: submit-owner-order-template.ts <accountId> [v1|v2|v3]')
   }
 
   const { createClient } = await import('@supabase/supabase-js')
@@ -21,19 +21,26 @@ async function main() {
   type MetaComponent = import('../src/lib/whatsapp/template-components').MetaComponent
   const alert = await import('../src/lib/shopify/owner-order-alert')
   const template =
-    version === 'v2'
+    version === 'v3'
       ? {
-          name: alert.OWNER_ORDER_TEMPLATE_V2,
-          body: alert.OWNER_ORDER_TEMPLATE_V2_BODY,
-          sample: alert.OWNER_ORDER_TEMPLATE_V2_SAMPLE,
-          footer: alert.OWNER_ORDER_TEMPLATE_V2_FOOTER as string | null,
+          name: alert.OWNER_ORDER_TEMPLATE_V3,
+          body: alert.OWNER_ORDER_TEMPLATE_V3_BODY,
+          sample: alert.OWNER_ORDER_TEMPLATE_V3_SAMPLE,
+          footer: alert.OWNER_ORDER_TEMPLATE_V3_FOOTER as string | null,
         }
-      : {
-          name: alert.OWNER_ORDER_TEMPLATE,
-          body: alert.OWNER_ORDER_TEMPLATE_BODY,
-          sample: alert.OWNER_ORDER_TEMPLATE_SAMPLE,
-          footer: null,
-        }
+      : version === 'v2'
+        ? {
+            name: alert.OWNER_ORDER_TEMPLATE_V2,
+            body: alert.OWNER_ORDER_TEMPLATE_V2_BODY,
+            sample: alert.OWNER_ORDER_TEMPLATE_V2_SAMPLE,
+            footer: alert.OWNER_ORDER_TEMPLATE_V2_FOOTER as string | null,
+          }
+        : {
+            name: alert.OWNER_ORDER_TEMPLATE,
+            body: alert.OWNER_ORDER_TEMPLATE_BODY,
+            sample: alert.OWNER_ORDER_TEMPLATE_SAMPLE,
+            footer: null,
+          }
 
   const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
   const { data: existing } = await db

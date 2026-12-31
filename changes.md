@@ -1,5 +1,14 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2026-12-31 14:50] Feat (Orders) — emoji owner new-order WhatsApp alerts
+
+### Objective & Fixes
+- Every store owner still gets the new-order alert, now with packing emojis on the greeting and each order line.
+- `wacrm_owner_new_order_v3` is the labeled emoji template. Until Meta approves it, live v2 keeps sending and the order values themselves carry the emojis (🧾 order, 👤 customer, 📱 mobile, 🫙 items, 💰 total, 💳/💵 payment, 📍 address).
+
+### Files Modified
+- `src/lib/shopify/owner-order-alert.ts` (+ test), `scripts/submit-owner-order-template.ts`
+
 ## [2026-12-28 18:16] Feat (Shopflo) — tag webhook contacts as shopflo
 
 ### Objective & Fixes

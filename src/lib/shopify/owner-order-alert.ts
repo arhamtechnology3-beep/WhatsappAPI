@@ -6,6 +6,8 @@ import { toMetaPhone } from '@/lib/whatsapp/phone-utils'
 export const OWNER_ORDER_TEMPLATE = 'wacrm_owner_new_order_v1'
 /** v1 sat in Meta review (7 variables, little fixed text); v2 greets the owner by name. */
 export const OWNER_ORDER_TEMPLATE_V2 = 'wacrm_owner_new_order_v2'
+/** v3 keeps the v2 variables and adds a packing emoji on every order line. */
+export const OWNER_ORDER_TEMPLATE_V3 = 'wacrm_owner_new_order_v3'
 
 const DEFAULT_OWNER_RECIPIENTS =
   'Vidhi:9004300378,Naman Boss:9029498911,Jesal:9769104020,Ashvin:9820368269,Sukesha:9930409074'
@@ -53,6 +55,30 @@ export const OWNER_ORDER_TEMPLATE_V2_BODY = [
 export const OWNER_ORDER_TEMPLATE_V2_FOOTER = 'DivyaPrabha Foods order alert'
 
 export const OWNER_ORDER_TEMPLATE_V2_SAMPLE = ['Vidhi', ...OWNER_ORDER_TEMPLATE_SAMPLE]
+
+export const OWNER_ORDER_TEMPLATE_V3_BODY = [
+  '🎉 Hi {{1}}, a new order just came in on DivyaPrabha Foods! 🛒',
+  '',
+  '🧾 Order: {{2}}',
+  '👤 Customer: {{3}}',
+  '📱 Mobile: {{4}}',
+  '🫙 Items: {{5}}',
+  '💰 Total: {{6}}',
+  'Payment: {{7}}',
+  '📍 Ship to: {{8}}',
+  '',
+  '📦 Please pack this order and dispatch it within 24 hours. ⏰',
+  '💬 Reply here if anything about the order is unclear. 🙏',
+].join('\n')
+
+export const OWNER_ORDER_TEMPLATE_V3_FOOTER = 'DivyaPrabha Foods order alert'
+
+export const OWNER_ORDER_TEMPLATE_V3_SAMPLE = [
+  'Vidhi',
+  ...OWNER_ORDER_TEMPLATE_SAMPLE.slice(0, 5),
+  '💳 Paid online',
+  OWNER_ORDER_TEMPLATE_SAMPLE[6],
+]
 
 export interface OwnerRecipient {
   name: string
@@ -158,6 +184,40 @@ export function ownerOrderAlertParams(
   ]
 }
 
+function withEmoji(emoji: string, value: string): string {
+  const text = String(value || '').trim()
+  if (!text || text === '-') return text || '-'
+  return text.startsWith(emoji) ? text : `${emoji} ${text}`
+}
+
+function paymentEmoji(payment: string): string {
+  return /cash on delivery|\bcod\b/i.test(payment) ? '💵' : '💳'
+}
+
+/**
+ * v1/v2 bodies have plain labels, so the values carry the emojis.
+ * v3 already labels each line, so only payment gets a COD/online mark.
+ */
+export function decorateOwnerOrderParams(
+  params: string[],
+  opts: { bodyHasFieldEmojis?: boolean } = {},
+): string[] {
+  const [order, customer, mobile, items, total, payment, shipTo] = params
+  const paid = withEmoji(paymentEmoji(payment || ''), payment || '-')
+  if (opts.bodyHasFieldEmojis) {
+    return [order, customer, mobile, items, total, paid, shipTo]
+  }
+  return [
+    withEmoji('🧾', order),
+    withEmoji('👤', customer),
+    withEmoji('📱', mobile),
+    withEmoji('🫙', items),
+    withEmoji('💰', total),
+    paid,
+    withEmoji('📍', shipTo),
+  ]
+}
+
 async function ownerContactId(
   db: SupabaseClient,
   accountId: string,
@@ -206,13 +266,14 @@ async function ownerContactId(
   return created.id
 }
 
-/** v2 when approved, else v1 when approved, else null. */
+/** v3 when approved, else v2, else v1, else null. */
 export function pickOwnerTemplate(
   statuses: Array<{ name: string; status: string | null }>,
 ): string | null {
   const approved = new Set(
     statuses.filter((t) => String(t.status || '').toUpperCase() === 'APPROVED').map((t) => t.name),
   )
+  if (approved.has(OWNER_ORDER_TEMPLATE_V3)) return OWNER_ORDER_TEMPLATE_V3
   if (approved.has(OWNER_ORDER_TEMPLATE_V2)) return OWNER_ORDER_TEMPLATE_V2
   if (approved.has(OWNER_ORDER_TEMPLATE)) return OWNER_ORDER_TEMPLATE
   return null
@@ -232,12 +293,15 @@ export async function enqueueOwnerOrderAlerts(
       .from('message_templates')
       .select('name, status')
       .eq('account_id', args.accountId)
-      .in('name', [OWNER_ORDER_TEMPLATE, OWNER_ORDER_TEMPLATE_V2])
+      .in('name', [OWNER_ORDER_TEMPLATE, OWNER_ORDER_TEMPLATE_V2, OWNER_ORDER_TEMPLATE_V3])
     const templateName = pickOwnerTemplate(templates || [])
     if (!templateName) {
       console.warn(`[owner-order-alert] no approved owner template; skipped order ${args.shopifyOrderId}`)
       return jobIds
     }
+    const orderParams = decorateOwnerOrderParams(args.params, {
+      bodyHasFieldEmojis: templateName === OWNER_ORDER_TEMPLATE_V3,
+    })
 
     for (const owner of ownerAlertRecipients()) {
       const { phone } = owner
@@ -250,7 +314,9 @@ export async function enqueueOwnerOrderAlerts(
           contact_id: contactId,
           template_name: templateName,
           template_params:
-            templateName === OWNER_ORDER_TEMPLATE_V2 ? [owner.name, ...args.params] : args.params,
+            templateName === OWNER_ORDER_TEMPLATE
+              ? orderParams
+              : [owner.name, ...orderParams],
           status: 'pending',
           run_at: new Date().toISOString(),
           idempotency_key: `owner_new_order:${args.shopifyOrderId}:${phone}`,

@@ -27,7 +27,7 @@ import {
 } from '@/lib/shopify/recovery-conversion'
 import { enrollInquiryFollowups } from '@/lib/followups/inquiry-followup'
 import { enrollOfferUnlockBacklog } from '@/lib/followups/offer-unlock-followup'
-import { reopenNoPurchaseClosers } from '@/lib/followups/no-purchase-closer'
+import { sendNoPurchaseClosers } from '@/lib/followups/no-purchase-closer'
 import { shouldRunThrottled } from '@/lib/cron/throttle'
 import {
   clampToIstSendWindow,
@@ -81,7 +81,7 @@ export async function runShopifySequenceCron() {
     null
   let offerUnlockEnroll: { scanned: number; enrolled: number; skipped: number } | null =
     null
-  let closerReopen: { scanned: number; reopened: number } | null = null
+  let closerSend: { scanned: number; sent: number; skipped: number } | null = null
 
   try {
     // 0) Keep drip step approval in sync with message_templates status.
@@ -131,10 +131,10 @@ export async function runShopifySequenceCron() {
 
     // 1c) Finished nudges with no purchase get the DF10 offer, then the combo.
     try {
-      closerReopen = await reopenNoPurchaseClosers(supabase)
+      closerSend = await sendNoPurchaseClosers(supabase)
     } catch (closerErr) {
-      console.error('[shopify-sequence-cron] no-purchase closer reopen failed:', closerErr)
-      closerReopen = { scanned: 0, reopened: 0 }
+      console.error('[shopify-sequence-cron] no-purchase closer send failed:', closerErr)
+      closerSend = { scanned: 0, sent: 0, skipped: 0 }
     }
 
     // 2) Find all active in-flight sequences where next_send_at is due
@@ -605,7 +605,7 @@ export async function runShopifySequenceCron() {
       due: trackings?.length ?? 0,
       inquiryEnroll,
       offerUnlockEnroll,
-      closerReopen,
+      closerSend,
       hint:
         waitingApproval > 0
           ? 'Drip steps waiting on Meta-approved templates — Install Shopify recipes + Sync from Meta, then ensure status APPROVED.'

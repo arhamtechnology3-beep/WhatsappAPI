@@ -1,37 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import {
-  closerOfferStepOrder,
-  shouldReopenNoPurchaseCloser,
-} from './no-purchase-closer'
+import { nextCloserTemplate } from './no-purchase-closer'
 
 const now = new Date('2027-01-01T12:00:00.000Z')
 
 describe('no-purchase closer', () => {
-  it('finds the offer step on a drip', () => {
+  it('sends the offer first, then the combo a day later', () => {
+    expect(nextCloserTemplate({ offerSentAt: null, comboSentAt: null, now })).toBe('offer')
     expect(
-      closerOfferStepOrder([
-        { step_order: 1, template_name: 'wacrm_browse_abandoned_v2' },
-        { step_order: 2, template_name: 'wacrm_no_purchase_offer_v1' },
-        { step_order: 3, template_name: 'wacrm_no_purchase_combo_v1' },
-      ]),
-    ).toBe(2)
-  })
-
-  it('reopens a recent completed drip only when the contact still has not purchased', () => {
-    const base = {
-      status: 'completed',
-      currentStep: 3,
-      offerStepOrder: 4,
-      updatedAt: '2026-12-30T12:00:00.000Z',
-      hasOrder: false,
-      hasConsent: true,
-      optedOut: false,
-      inOtherDrip: false,
-      now,
-    }
-    expect(shouldReopenNoPurchaseCloser(base)).toBe(true)
-    expect(shouldReopenNoPurchaseCloser({ ...base, hasOrder: true })).toBe(false)
-    expect(shouldReopenNoPurchaseCloser({ ...base, currentStep: 4 })).toBe(false)
-    expect(shouldReopenNoPurchaseCloser({ ...base, updatedAt: '2026-12-01T12:00:00.000Z' })).toBe(false)
+      nextCloserTemplate({
+        offerSentAt: '2027-01-01T10:00:00.000Z',
+        comboSentAt: null,
+        now,
+      }),
+    ).toBe(null)
+    expect(
+      nextCloserTemplate({
+        offerSentAt: '2026-12-31T11:00:00.000Z',
+        comboSentAt: null,
+        now,
+      }),
+    ).toBe('combo')
+    expect(
+      nextCloserTemplate({
+        offerSentAt: '2026-12-31T11:00:00.000Z',
+        comboSentAt: '2027-01-01T11:30:00.000Z',
+        now,
+      }),
+    ).toBe(null)
   })
 })

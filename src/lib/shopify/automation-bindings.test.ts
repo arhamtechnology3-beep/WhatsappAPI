@@ -29,17 +29,13 @@ describe('automation bindings', () => {
   it('keeps abandoned-cart recovery at 20 / 180 / 1440 minutes', () => {
     const cart = SHOPIFY_SEQUENCE_BINDINGS.find((s) => s.sequenceTrigger === 'cart_abandoned')
     expect(cart?.steps.map((s) => ('delayMinutes' in s ? s.delayMinutes : null))).toEqual([
-      20, 180, 1440, 1440, 1440,
+      20, 180, 1440,
     ])
     const inquiry = SHOPIFY_SEQUENCE_BINDINGS.find(
       (s) => s.sequenceTrigger === 'inquiry_no_purchase',
     )
     expect(inquiry?.steps.map((s) => ('delayMinutes' in s ? s.delayMinutes : null))).toEqual([
-      0, 1200, 1440, 1440, 1440,
-    ])
-    expect(cart?.steps.slice(-2).map((s) => s.templateName)).toEqual([
-      'wacrm_no_purchase_offer_v1',
-      'wacrm_no_purchase_combo_v1',
+      0, 1200, 1440,
     ])
   })
 

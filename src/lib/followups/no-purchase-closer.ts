@@ -1,9 +1,9 @@
 /**
- * After a nudge drip finishes and the contact still has not purchased,
- * send the DF10 offer, then the combo message one day later.
+ * Opted-in contacts with no purchase get the DF10 offer, then the combo
+ * message one day later if they still have not ordered.
  *
  * These sends stay outside sequence steps because live drips are limited
- * to 3 steps.
+ * to 3 steps. A contact still inside a drip waits until that drip ends.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { engineSendTemplate } from '@/lib/automations/meta-send'
@@ -16,23 +16,12 @@ import {
   recipeByName,
 } from '@/lib/shopify/whatsapp-template-library'
 import { greetingFirstName } from '@/lib/whatsapp/greeting-name'
-import { isMarketingHoldActive } from '@/lib/whatsapp/marketing-hold'
-import {
-  lastMarketingAttemptAt,
-  marketingCooldownUntil,
-} from '@/lib/whatsapp/marketing-frequency'
-import { hasWhatsAppPhone } from '@/lib/whatsapp/phone-utils'
+import { isMarketingHoldActive, isMarketingTemplateName } from '@/lib/whatsapp/marketing-hold'
+import { marketingCooldownUntil } from '@/lib/whatsapp/marketing-frequency'
+import { hasWhatsAppPhone, toMetaPhone } from '@/lib/whatsapp/phone-utils'
 
-export const CLOSER_SEQUENCE_TRIGGERS = [
-  'cart_abandoned',
-  'browse_abandoned',
-  'shopify_customer_created',
-  'inquiry_no_purchase',
-  'offer_unlock_no_purchase',
-] as const
-
-export const CLOSER_LOOKBACK_DAYS = 14
 export const CLOSER_SEND_BATCH = 25
+const PAGE = 1000
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export function nextCloserTemplate(opts: {
@@ -46,6 +35,38 @@ export function nextCloserTemplate(opts: {
   const sent = Date.parse(opts.offerSentAt)
   if (!Number.isFinite(sent)) return null
   return now.getTime() - sent >= DAY_MS ? 'combo' : null
+}
+
+export function closerContactEligible(opts: {
+  hasPurchase: boolean
+  dripInProgress: boolean
+  marketingOptIn: boolean
+  whatsappMarketingOptIn: boolean
+  optedOut: boolean
+  hasPhone: boolean
+  ownerPhone: boolean
+  holdActive: boolean
+}): boolean {
+  if (opts.hasPurchase || opts.dripInProgress || opts.optedOut) return false
+  if (!(opts.marketingOptIn || opts.whatsappMarketingOptIn)) return false
+  if (!opts.hasPhone || opts.ownerPhone || opts.holdActive) return false
+  return true
+}
+
+async function fetchAll<T>(
+  load: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = []
+  let from = 0
+  while (true) {
+    const { data, error } = await load(from, from + PAGE - 1)
+    if (error) throw new Error(error.message)
+    const batch = data ?? []
+    rows.push(...batch)
+    if (batch.length < PAGE) break
+    from += PAGE
+  }
+  return rows
 }
 
 async function templateApproved(
@@ -62,16 +83,19 @@ async function templateApproved(
   return String(data?.status || '').toUpperCase() === 'APPROVED'
 }
 
+async function conversationIds(db: SupabaseClient, contactId: string): Promise<string[]> {
+  const rows = await fetchAll<{ id: string }>((from, to) =>
+    db.from('conversations').select('id').eq('contact_id', contactId).range(from, to),
+  )
+  return rows.map((row) => row.id)
+}
+
 async function sentTemplateAt(
   db: SupabaseClient,
   contactId: string,
   templateName: string,
 ): Promise<string | null> {
-  const { data: convs } = await db
-    .from('conversations')
-    .select('id')
-    .eq('contact_id', contactId)
-  const ids = (convs ?? []).map((row) => row.id)
+  const ids = await conversationIds(db, contactId)
   if (ids.length === 0) return null
   const { data } = await db
     .from('messages')
@@ -84,107 +108,100 @@ async function sentTemplateAt(
   return data?.created_at ?? null
 }
 
+async function lastMarketingAt(db: SupabaseClient, contactId: string): Promise<string | null> {
+  const ids = await conversationIds(db, contactId)
+  if (ids.length === 0) return null
+  const { data } = await db
+    .from('messages')
+    .select('created_at, template_name')
+    .in('conversation_id', ids)
+    .eq('sender_type', 'bot')
+    .not('template_name', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(200)
+  for (const row of data ?? []) {
+    if (isMarketingTemplateName(row.template_name)) return row.created_at
+  }
+  return null
+}
+
+async function purchaseContactIds(
+  db: SupabaseClient,
+  accountId: string,
+  contacts: Array<{ id: string; phone: string | null; phone_normalized: string | null }>,
+): Promise<Set<string>> {
+  const buyers = new Set<string>()
+  const phoneToContact = new Map<string, string>()
+  for (const contact of contacts) {
+    const phone = toMetaPhone(contact.phone_normalized || contact.phone)
+    if (phone) phoneToContact.set(phone, contact.id)
+  }
+
+  const orders = await fetchAll<{ contact_id: string | null }>((from, to) =>
+    db.from('shopify_orders').select('contact_id').eq('account_id', accountId).range(from, to),
+  )
+  for (const order of orders) {
+    if (order.contact_id) buyers.add(order.contact_id)
+  }
+
+  const converted = await fetchAll<{ contact_id: string | null }>((from, to) =>
+    db
+      .from('shopify_recovery_tracking')
+      .select('contact_id')
+      .eq('account_id', accountId)
+      .eq('status', 'converted')
+      .range(from, to),
+  )
+  for (const row of converted) {
+    if (row.contact_id) buyers.add(row.contact_id)
+  }
+
+  const recovered = await fetchAll<{ contact_id: string | null; customer_phone: string | null }>(
+    (from, to) =>
+      db
+        .from('shopify_checkouts')
+        .select('contact_id, customer_phone')
+        .eq('account_id', accountId)
+        .eq('status', 'recovered')
+        .range(from, to),
+  )
+  for (const checkout of recovered) {
+    if (checkout.contact_id) buyers.add(checkout.contact_id)
+    const phone = toMetaPhone(checkout.customer_phone)
+    const contactId = phone ? phoneToContact.get(phone) : undefined
+    if (contactId) buyers.add(contactId)
+  }
+
+  return buyers
+}
+
 export async function sendNoPurchaseClosers(
   db: SupabaseClient,
   now: Date = new Date(),
 ): Promise<{ scanned: number; sent: number; skipped: number }> {
-  const windowDecision = shouldDeferOutsideIstWindow(now)
-  if (windowDecision.defer) return { scanned: 0, sent: 0, skipped: 0 }
+  if (shouldDeferOutsideIstWindow(now).defer) return { scanned: 0, sent: 0, skipped: 0 }
 
-  const since = new Date(now.getTime() - CLOSER_LOOKBACK_DAYS * DAY_MS).toISOString()
-  const { data: sequences } = await db
-    .from('shopify_automation_sequences')
-    .select('id, account_id, trigger_type')
-    .eq('is_active', true)
-    .in('trigger_type', [...CLOSER_SEQUENCE_TRIGGERS])
-
-  const sequenceIds = (sequences ?? []).map((row) => row.id)
-  if (sequenceIds.length === 0) return { scanned: 0, sent: 0, skipped: 0 }
-
-  const accountBySequence = new Map(
-    (sequences ?? []).map((row) => [row.id, row.account_id as string]),
+  const templateRows = await fetchAll<{ account_id: string | null }>((from, to) =>
+    db
+      .from('message_templates')
+      .select('account_id')
+      .in('name', [NO_PURCHASE_OFFER_TEMPLATE, NO_PURCHASE_COMBO_TEMPLATE])
+      .range(from, to),
   )
+  const accountIds = [...new Set(templateRows.map((row) => row.account_id).filter(Boolean))] as string[]
+  if (accountIds.length === 0) return { scanned: 0, sent: 0, skipped: 0 }
 
-  const { data: completed } = await db
-    .from('shopify_recovery_tracking')
-    .select('id, contact_id, sequence_id, updated_at')
-    .eq('status', 'completed')
-    .in('sequence_id', sequenceIds)
-    .gte('updated_at', since)
-    .order('updated_at', { ascending: false })
-    .limit(200)
-
-  const latestByContact = new Map<string, (typeof completed extends (infer T)[] | null ? T : never)>()
-  for (const row of completed ?? []) {
-    if (!latestByContact.has(row.contact_id)) latestByContact.set(row.contact_id, row)
-  }
-
+  let scanned = 0
   let sent = 0
   let skipped = 0
-  for (const tracking of latestByContact.values()) {
+
+  for (const accountId of accountIds) {
     if (sent >= CLOSER_SEND_BATCH) break
-    const accountId = accountBySequence.get(tracking.sequence_id)
-    if (!accountId) {
-      skipped++
-      continue
-    }
+    if (shouldDeferOutsideIstWindow(now).defer) break
 
-    const [{ data: contact }, { data: order }, { data: activeDrip }] = await Promise.all([
-      db
-        .from('contacts')
-        .select('name, phone, marketing_opt_in, whatsapp_marketing_opt_in, marketing_opt_out_at, marketing_hold_until')
-        .eq('id', tracking.contact_id)
-        .maybeSingle(),
-      db
-        .from('shopify_orders')
-        .select('id')
-        .eq('contact_id', tracking.contact_id)
-        .limit(1)
-        .maybeSingle(),
-      db
-        .from('shopify_recovery_tracking')
-        .select('id')
-        .eq('contact_id', tracking.contact_id)
-        .eq('status', 'in_progress')
-        .limit(1)
-        .maybeSingle(),
-    ])
-
-    if (
-      order ||
-      activeDrip ||
-      !contact ||
-      contact.marketing_opt_out_at ||
-      !(contact.whatsapp_marketing_opt_in || contact.marketing_opt_in) ||
-      !hasWhatsAppPhone(contact.phone) ||
-      isStoreOwnerPhone(contact.phone) ||
-      isMarketingHoldActive(contact.marketing_hold_until, now)
-    ) {
-      skipped++
-      continue
-    }
-
-    const [offerSentAt, comboSentAt, lastMarketing] = await Promise.all([
-      sentTemplateAt(db, tracking.contact_id, NO_PURCHASE_OFFER_TEMPLATE),
-      sentTemplateAt(db, tracking.contact_id, NO_PURCHASE_COMBO_TEMPLATE),
-      lastMarketingAttemptAt(db, tracking.contact_id),
-    ])
-    if (lastMarketing && marketingCooldownUntil(lastMarketing, now)) {
-      skipped++
-      continue
-    }
-
-    const next = nextCloserTemplate({ offerSentAt, comboSentAt, now })
-    if (!next) {
-      skipped++
-      continue
-    }
-    const templateName =
-      next === 'offer' ? NO_PURCHASE_OFFER_TEMPLATE : NO_PURCHASE_COMBO_TEMPLATE
-    if (!(await templateApproved(db, accountId, templateName))) {
-      skipped++
-      continue
-    }
+    const offerReady = await templateApproved(db, accountId, NO_PURCHASE_OFFER_TEMPLATE)
+    const comboReady = await templateApproved(db, accountId, NO_PURCHASE_COMBO_TEMPLATE)
+    if (!offerReady && !comboReady) continue
 
     const { data: account } = await db
       .from('accounts')
@@ -192,32 +209,112 @@ export async function sendNoPurchaseClosers(
       .eq('id', accountId)
       .maybeSingle()
     const ownerUserId = account?.owner_user_id || accountId
-    const conv = await findOrCreateConversation(db, {
-      accountId,
-      userId: ownerUserId,
-      contactId: tracking.contact_id,
-    })
-    if (!conv) {
-      skipped++
-      continue
-    }
 
-    try {
-      await engineSendTemplate({
+    const contacts = await fetchAll<{
+      id: string
+      name: string | null
+      phone: string | null
+      phone_normalized: string | null
+      marketing_opt_in: boolean | null
+      whatsapp_marketing_opt_in: boolean | null
+      marketing_opt_out_at: string | null
+      marketing_hold_until: string | null
+      created_at: string
+    }>((from, to) =>
+      db
+        .from('contacts')
+        .select(
+          'id, name, phone, phone_normalized, marketing_opt_in, whatsapp_marketing_opt_in, marketing_opt_out_at, marketing_hold_until, created_at',
+        )
+        .eq('account_id', accountId)
+        .order('created_at', { ascending: true })
+        .range(from, to),
+    )
+
+    const buyers = await purchaseContactIds(db, accountId, contacts)
+    const activeRows = await fetchAll<{ contact_id: string | null }>((from, to) =>
+      db
+        .from('shopify_recovery_tracking')
+        .select('contact_id')
+        .eq('account_id', accountId)
+        .eq('status', 'in_progress')
+        .range(from, to),
+    )
+    const inProgress = new Set(activeRows.map((row) => row.contact_id).filter(Boolean) as string[])
+
+    for (const contact of contacts) {
+      if (sent >= CLOSER_SEND_BATCH) break
+      if (shouldDeferOutsideIstWindow(new Date()).defer) break
+      scanned++
+
+      const eligible = closerContactEligible({
+        hasPurchase: buyers.has(contact.id),
+        dripInProgress: inProgress.has(contact.id),
+        marketingOptIn: !!contact.marketing_opt_in,
+        whatsappMarketingOptIn: !!contact.whatsapp_marketing_opt_in,
+        optedOut: !!contact.marketing_opt_out_at,
+        hasPhone: hasWhatsAppPhone(contact.phone),
+        ownerPhone: isStoreOwnerPhone(contact.phone),
+        holdActive: isMarketingHoldActive(contact.marketing_hold_until, now),
+      })
+      if (!eligible) {
+        skipped++
+        continue
+      }
+
+      const [offerSentAt, comboSentAt, lastMarketing] = await Promise.all([
+        sentTemplateAt(db, contact.id, NO_PURCHASE_OFFER_TEMPLATE),
+        sentTemplateAt(db, contact.id, NO_PURCHASE_COMBO_TEMPLATE),
+        lastMarketingAt(db, contact.id),
+      ])
+      if (lastMarketing && marketingCooldownUntil(lastMarketing, now)) {
+        skipped++
+        continue
+      }
+
+      const next = nextCloserTemplate({ offerSentAt, comboSentAt, now })
+      if (!next) {
+        skipped++
+        continue
+      }
+      if (next === 'offer' && !offerReady) {
+        skipped++
+        continue
+      }
+      if (next === 'combo' && !comboReady) {
+        skipped++
+        continue
+      }
+
+      const templateName =
+        next === 'offer' ? NO_PURCHASE_OFFER_TEMPLATE : NO_PURCHASE_COMBO_TEMPLATE
+      const conv = await findOrCreateConversation(db, {
         accountId,
         userId: ownerUserId,
-        conversationId: conv.id,
-        contactId: tracking.contact_id,
-        templateName,
-        params: [greetingFirstName(contact.name, contact.phone)],
-        headerMediaUrl: recipeByName(templateName)?.header_media_url,
+        contactId: contact.id,
       })
-      sent++
-    } catch (err) {
-      console.error('[no-purchase-closer] send failed:', err)
-      skipped++
+      if (!conv) {
+        skipped++
+        continue
+      }
+
+      try {
+        await engineSendTemplate({
+          accountId,
+          userId: ownerUserId,
+          conversationId: conv.id,
+          contactId: contact.id,
+          templateName,
+          params: [greetingFirstName(contact.name, contact.phone)],
+          headerMediaUrl: recipeByName(templateName)?.header_media_url,
+        })
+        sent++
+      } catch (err) {
+        console.error('[no-purchase-closer] send failed:', err)
+        skipped++
+      }
     }
   }
 
-  return { scanned: latestByContact.size, sent, skipped }
+  return { scanned, sent, skipped }
 }

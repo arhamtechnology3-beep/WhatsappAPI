@@ -1,5 +1,15 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2027-01-01 18:25 IST] Feat (Follow-ups) — DF10 offer then combo for every non-purchaser
+
+### Objective & Fixes
+- Every opted-in contact with no purchase now gets `wacrm_no_purchase_offer_v1` first, then `wacrm_no_purchase_combo_v1` 24 hours later if they still have not ordered.
+- Buyers stay out: a Shopify order, a converted recovery, or a recovered checkout skips the contact. Contacts still inside a nudge wait until that drip ends.
+- Sends stay inside 9:30 AM–8:30 PM IST, one marketing template per 24 hours, and 25 contacts per cron run.
+
+### Files Modified
+- `src/lib/followups/no-purchase-closer.ts` (+ test)
+
 ## [2027-01-01 18:05 IST] Feat (Follow-ups) — DF10 offer and combo closer for non-purchasers
 
 ### Objective & Fixes

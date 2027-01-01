@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { nextCloserTemplate } from './no-purchase-closer'
+import { closerContactEligible, nextCloserTemplate } from './no-purchase-closer'
 
 const now = new Date('2027-01-01T12:00:00.000Z')
+
+const openContact = {
+  hasPurchase: false,
+  dripInProgress: false,
+  marketingOptIn: true,
+  whatsappMarketingOptIn: false,
+  optedOut: false,
+  hasPhone: true,
+  ownerPhone: false,
+  holdActive: false,
+}
 
 describe('no-purchase closer', () => {
   it('sends the offer first, then the combo a day later', () => {
@@ -27,5 +38,20 @@ describe('no-purchase closer', () => {
         now,
       }),
     ).toBe(null)
+  })
+
+  it('targets opted-in contacts who have not purchased and are not mid-drip', () => {
+    expect(closerContactEligible(openContact)).toBe(true)
+    expect(closerContactEligible({ ...openContact, hasPurchase: true })).toBe(false)
+    expect(closerContactEligible({ ...openContact, dripInProgress: true })).toBe(false)
+    expect(
+      closerContactEligible({
+        ...openContact,
+        marketingOptIn: false,
+        whatsappMarketingOptIn: false,
+      }),
+    ).toBe(false)
+    expect(closerContactEligible({ ...openContact, optedOut: true })).toBe(false)
+    expect(closerContactEligible({ ...openContact, ownerPhone: true })).toBe(false)
   })
 })

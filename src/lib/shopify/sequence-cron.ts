@@ -27,6 +27,7 @@ import {
 } from '@/lib/shopify/recovery-conversion'
 import { enrollInquiryFollowups } from '@/lib/followups/inquiry-followup'
 import { enrollOfferUnlockBacklog } from '@/lib/followups/offer-unlock-followup'
+import { reopenNoPurchaseClosers } from '@/lib/followups/no-purchase-closer'
 import { shouldRunThrottled } from '@/lib/cron/throttle'
 import {
   clampToIstSendWindow,
@@ -46,6 +47,8 @@ import {
   CART_STEP3_NO_CODE_TEMPLATE,
   COLLECTION_ALL_PRODUCTS_PATH,
   isCodedCartStep3Template,
+  isNoPurchaseCloserTemplate,
+  recipeByName,
   storefrontBaseUrl,
 } from '@/lib/shopify/whatsapp-template-library'
 import { toCustomerStoreUrl } from '@/lib/shopify/storefront-url'
@@ -78,6 +81,7 @@ export async function runShopifySequenceCron() {
     null
   let offerUnlockEnroll: { scanned: number; enrolled: number; skipped: number } | null =
     null
+  let closerReopen: { scanned: number; reopened: number } | null = null
 
   try {
     // 0) Keep drip step approval in sync with message_templates status.
@@ -123,6 +127,14 @@ export async function runShopifySequenceCron() {
     } catch (enrollErr) {
       console.error('[shopify-sequence-cron] offer unlock enroll failed:', enrollErr)
       offerUnlockEnroll = { scanned: 0, enrolled: 0, skipped: 0 }
+    }
+
+    // 1c) Finished nudges with no purchase get the DF10 offer, then the combo.
+    try {
+      closerReopen = await reopenNoPurchaseClosers(supabase)
+    } catch (closerErr) {
+      console.error('[shopify-sequence-cron] no-purchase closer reopen failed:', closerErr)
+      closerReopen = { scanned: 0, reopened: 0 }
     }
 
     // 2) Find all active in-flight sequences where next_send_at is due
@@ -269,6 +281,23 @@ export async function runShopifySequenceCron() {
           continue
         }
         if (!step) continue
+
+        if (isNoPurchaseCloserTemplate(step.template_name)) {
+          const { data: anyOrder } = await supabase
+            .from('shopify_orders')
+            .select('id')
+            .eq('contact_id', tracking.contact_id)
+            .limit(1)
+            .maybeSingle()
+          if (anyOrder) {
+            await supabase
+              .from('shopify_recovery_tracking')
+              .update({ status: 'converted', updated_at: new Date().toISOString() })
+              .eq('id', tracking.id)
+            sequencesProcessed++
+            continue
+          }
+        }
 
         if (
           shouldClampWelcomeFollowup({
@@ -482,6 +511,8 @@ export async function runShopifySequenceCron() {
             templateParams = [customerName]
           } else if (tn.includes('browse_abandoned')) {
             templateParams = [customerName, productName]
+          } else if (isNoPurchaseCloserTemplate(tn)) {
+            templateParams = [customerName]
           }
           if (templateParams.length > 0) {
             console.warn(
@@ -516,6 +547,9 @@ export async function runShopifySequenceCron() {
               contactId: tracking.contact_id,
               templateName,
               params: templateParams,
+              headerMediaUrl: isNoPurchaseCloserTemplate(templateName)
+                ? recipeByName(templateName)?.header_media_url
+                : undefined,
               buttonUrls: {
                 checkout_url: checkoutUrl || undefined,
                 product_url: productUrl || undefined,
@@ -571,6 +605,7 @@ export async function runShopifySequenceCron() {
       due: trackings?.length ?? 0,
       inquiryEnroll,
       offerUnlockEnroll,
+      closerReopen,
       hint:
         waitingApproval > 0
           ? 'Drip steps waiting on Meta-approved templates — Install Shopify recipes + Sync from Meta, then ensure status APPROVED.'

@@ -70,6 +70,8 @@ interface SendTemplateArgs {
     tracking_url?: string
     followup_token?: string
   }
+  /** Fixed image header for this send, used instead of the contact's product image. */
+  headerMediaUrl?: string
   /** Prefer this over contacts.phone when the job already resolved a number. */
   toPhone?: string
   /** Order the message is about — picks that order's product for the header image. */
@@ -274,7 +276,9 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       }
 
       if (templateRow?.header_type === 'image') {
-        const productImage = isOrderTemplateName(input.templateName)
+        const productImage = input.headerMediaUrl
+          ? input.headerMediaUrl
+          : isOrderTemplateName(input.templateName)
           ? (await resolveOrderHeaderImage(db, {
               contactId: input.contactId,
               shopifyOrderId: input.shopifyOrderId,

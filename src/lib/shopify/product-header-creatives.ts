@@ -20,6 +20,11 @@ export function marketingHeroHeaderUrl(): string {
   return headerUrl('marketing-hero.jpg')
 }
 
+/** 3 Bestsellers combo header for the no-purchase combo message. */
+export function comboOfferHeaderUrl(): string {
+  return headerUrl('bestseller-combo.jpg')
+}
+
 interface ProductCreative {
   file: string
   /** Shopify product handles. */

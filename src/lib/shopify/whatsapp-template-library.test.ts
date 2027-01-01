@@ -17,7 +17,10 @@ import {
   resolveTemplateHeaderKind,
   CART_STEP3_NO_CODE_TEMPLATE,
   isCodedCartStep3Template,
+  isNoPurchaseCloserTemplate,
   isOrderTemplateName,
+  NO_PURCHASE_COMBO_TEMPLATE,
+  NO_PURCHASE_OFFER_TEMPLATE,
   REFILL_FOLLOWUP_TEMPLATE,
   REFILL_REMINDER_TEMPLATE,
   REVIEW_REMINDER_TEMPLATE,
@@ -53,8 +56,26 @@ describe('SHOPIFY_TEMPLATE_LIBRARY', () => {
         'wacrm_order_in_transit_v1',
         'wacrm_order_ofd_v1',
         'wacrm_order_ndr_v1',
+        NO_PURCHASE_OFFER_TEMPLATE,
+        NO_PURCHASE_COMBO_TEMPLATE,
       ]),
     )
+  })
+
+  it('closes a no-purchase drip with the live DF10 offer and combo page', () => {
+    const offer = recipeByName(NO_PURCHASE_OFFER_TEMPLATE)!
+    const combo = recipeByName(NO_PURCHASE_COMBO_TEMPLATE)!
+    expect(offer.body).toContain('DF10')
+    expect(offer.body).toContain('FREE shipping ₹599+')
+    expect(offer.body).toContain('1 FREE 100 g pickle')
+    expect(combo.body).toContain('₹1,078')
+    expect(combo.header_media_url).toContain('bestseller-combo.jpg')
+    const comboButton = combo.buttons.find((b) => b.type === 'URL' && b.text === 'Get this combo')
+    expect(comboButton && comboButton.type === 'URL' && comboButton.url).toBe(
+      'https://divyaprabhafoods.com/collections/all-products',
+    )
+    expect(isNoPurchaseCloserTemplate(NO_PURCHASE_OFFER_TEMPLATE)).toBe(true)
+    expect(isNoPurchaseCloserTemplate('wacrm_browse_abandoned_v2')).toBe(false)
   })
 
   it('cart step 3 v3 has no coupon code and states the auto-applied offer', () => {

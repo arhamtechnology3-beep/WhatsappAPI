@@ -1,5 +1,17 @@
 # Project Changes Log - WhatsappAPI (wacrm)
 
+## [2027-01-01 18:05 IST] Feat (Follow-ups) — DF10 offer and combo closer for non-purchasers
+
+### Objective & Fixes
+- Customers who finish the WhatsApp nudges without buying now get two last messages: the live offers with code **DF10**, then the ₹1,078 bestseller combo.
+- The combo button opens `https://divyaprabhafoods.com/collections/all-products`, the same page as **Get this combo**.
+- Sends stay limited to contacts with no Shopify order, marketing opt-in, and no opt-out. Templates wait for Meta approval before they send.
+
+### Files Modified
+- `src/lib/shopify/whatsapp-template-library.ts` (+ test), `automation-bindings.ts` (+ test)
+- `src/lib/followups/no-purchase-closer.ts` (+ test), `sequence-cron.ts`, `meta-send.ts`, `product-header-creatives.ts`
+- `public/whatsapp-headers/bestseller-combo.jpg`
+
 ## [2026-12-31 14:55] Feat (Orders) — source and tags on owner new-order alerts
 
 ### Objective & Fixes

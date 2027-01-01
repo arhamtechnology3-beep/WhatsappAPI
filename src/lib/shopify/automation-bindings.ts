@@ -37,6 +37,8 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
       { stepOrder: 1, templateName: 'wacrm_cart_abandoned_v4', delayMinutes: 20 },
       { stepOrder: 2, templateName: 'wacrm_cart_reminder_step2_v2', delayMinutes: 180 },
       { stepOrder: 3, templateName: 'wacrm_cart_reminder_step3_v2', delayMinutes: 1440 },
+      { stepOrder: 4, templateName: 'wacrm_no_purchase_offer_v1', delayMinutes: 1440 },
+      { stepOrder: 5, templateName: 'wacrm_no_purchase_combo_v1', delayMinutes: 1440 },
     ],
   },
   {
@@ -44,6 +46,8 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
     sequenceName: 'Browse Abandonment Recovery',
     steps: [
       { stepOrder: 1, templateName: 'wacrm_browse_abandoned_v2' },
+      { stepOrder: 2, templateName: 'wacrm_no_purchase_offer_v1', delayMinutes: 1440 },
+      { stepOrder: 3, templateName: 'wacrm_no_purchase_combo_v1', delayMinutes: 1440 },
     ],
   },
   {
@@ -59,6 +63,16 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
         stepOrder: 2,
         templateName: 'wacrm_shop_now_followup_v1',
         delayMinutes: 300,
+      },
+      {
+        stepOrder: 3,
+        templateName: 'wacrm_no_purchase_offer_v1',
+        delayMinutes: 1440,
+      },
+      {
+        stepOrder: 4,
+        templateName: 'wacrm_no_purchase_combo_v1',
+        delayMinutes: 1440,
       },
     ],
   },
@@ -81,6 +95,16 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
         templateName: 'wacrm_cart_reminder_step2_v2',
         delayMinutes: 1440,
       },
+      {
+        stepOrder: 4,
+        templateName: 'wacrm_no_purchase_offer_v1',
+        delayMinutes: 1440,
+      },
+      {
+        stepOrder: 5,
+        templateName: 'wacrm_no_purchase_combo_v1',
+        delayMinutes: 1440,
+      },
     ],
   },
   {
@@ -101,6 +125,16 @@ export const SHOPIFY_SEQUENCE_BINDINGS = [
       {
         stepOrder: 3,
         templateName: 'wacrm_festival_broadcast_v2',
+        delayMinutes: 1440,
+      },
+      {
+        stepOrder: 4,
+        templateName: 'wacrm_no_purchase_offer_v1',
+        delayMinutes: 1440,
+      },
+      {
+        stepOrder: 5,
+        templateName: 'wacrm_no_purchase_combo_v1',
         delayMinutes: 1440,
       },
     ],

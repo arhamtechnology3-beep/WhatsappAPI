@@ -43,6 +43,15 @@ export const TEMPLATE_UPGRADES: Readonly<Record<string, string>> = {
  */
 export const CART_STEP3_NO_CODE_TEMPLATE = 'wacrm_cart_reminder_step3_v3'
 
+/** Last nudge for contacts who still have not purchased. */
+export const NO_PURCHASE_OFFER_TEMPLATE = 'wacrm_no_purchase_offer_v1'
+/** Combo closer, sent the day after the offer nudge if they still have not purchased. */
+export const NO_PURCHASE_COMBO_TEMPLATE = 'wacrm_no_purchase_combo_v1'
+
+export function isNoPurchaseCloserTemplate(name: string | null | undefined): boolean {
+  return name === NO_PURCHASE_OFFER_TEMPLATE || name === NO_PURCHASE_COMBO_TEMPLATE
+}
+
 export function isCodedCartStep3Template(name: string | null | undefined): boolean {
   return /^wacrm_cart_reminder_step3_v[12]$/.test(name || '')
 }
@@ -66,6 +75,8 @@ export type ShopifyRecipeTrigger =
   | 'order_refill'
   | 'order_refill_followup'
   | 'broadcast'
+  | 'no_purchase_offer'
+  | 'no_purchase_combo'
 
 export type RecipeUrlSource =
   | 'checkout_url'
@@ -86,6 +97,8 @@ export interface ShopifyTemplateRecipe {
   variables: readonly string[]
   default_delay_minutes: number
   header_type: 'image'
+  /** Public image used when this recipe is submitted to Meta. */
+  header_media_url?: string
   footer_text?: string
   buttons: TemplateButton[]
   /** Parallel to `buttons`: which send-time URL fills a dynamic URL button. */
@@ -381,6 +394,13 @@ const trackOrder = (): TemplateButton => ({
 const shopNow = (): TemplateButton => ({
   type: 'URL',
   text: 'Shop Now',
+  url: collectionAllProductsUrl(),
+})
+
+/** Same page as the storefront "Get this combo" button. */
+const getThisCombo = (): TemplateButton => ({
+  type: 'URL',
+  text: 'Get this combo',
   url: collectionAllProductsUrl(),
 })
 
@@ -872,6 +892,55 @@ Reorder Now se ek tap mein wahi order dobara mangwayein.`,
     button_url_sources: ['followup_token', null],
     sample_values: { body: ['Jesal', 'Gunda Keri aur Gor Keri'] },
   },
+  {
+    trigger_type: 'no_purchase_offer',
+    template_name: NO_PURCHASE_OFFER_TEMPLATE,
+    category: 'MARKETING',
+    language: WACRM_TEMPLATE_LANGUAGE,
+    body: `Namaste {{1}}! 🙏 Abhi tak order nahi hua, isliye aapke liye yeh special offer hai 🎁
+
+🏷️ Code: DF10
+Checkout pe DF10 lagao. ₹749 ya usse zyada ke order par 10% OFF ✨
+
+Abhi chal rahe offers:
+🚚 FREE shipping ₹599+
+💰 10% OFF ₹749+
+🫙 ₹1,800+ par 1 FREE 100 g pickle
+🎁 ₹3,000+ par 2 FREE 100 g pickles
+
+🥭 Handmade Saurashtra pickles, no chemical preservatives.
+Shop Now se order karo 🛒`,
+    variables: ['customer_name'],
+    default_delay_minutes: 1440,
+    header_type: 'image',
+    header_media_url: 'https://whatsapp.arhamtechnology.com/whatsapp-headers/marketing-hero.jpg',
+    footer_text: 'DivyaPrabha Foods',
+    buttons: [shopNow(), stopReminders()],
+    button_url_sources: [null, null],
+    sample_values: { body: ['Jesal'] },
+  },
+  {
+    trigger_type: 'no_purchase_combo',
+    template_name: NO_PURCHASE_COMBO_TEMPLATE,
+    category: 'MARKETING',
+    language: WACRM_TEMPLATE_LANGUAGE,
+    body: `Namaste {{1}}! 🙏 3 bestsellers, ek combo 🥭
+
+🫙 Gunda Keri, Gor Keri aur Special Mango — 3 x 250 g jars.
+💰 Combo price ₹1,078. MRP ₹1,497. Aap ₹419 bachate ho 🎉
+🚚 FREE shipping. Cash on delivery available.
+✨ DF10 se 10% off already applied.
+
+Get this combo pe tap karo, phir payment page khulega 🛒`,
+    variables: ['customer_name'],
+    default_delay_minutes: 1440,
+    header_type: 'image',
+    header_media_url: 'https://whatsapp.arhamtechnology.com/whatsapp-headers/bestseller-combo.jpg',
+    footer_text: 'DivyaPrabha Foods',
+    buttons: [getThisCombo(), stopReminders()],
+    button_url_sources: [null, null],
+    sample_values: { body: ['Jesal'] },
+  },
 ]
 
 export function recipeByName(
@@ -963,7 +1032,7 @@ export function recipeToDraftInsert(
     category: recipe.category === 'UTILITY' ? 'Utility' : 'Marketing',
     language: recipe.language,
     header_type: recipe.header_type,
-    header_media_url: defaultHeaderImageUrl(),
+    header_media_url: recipe.header_media_url || defaultHeaderImageUrl(),
     body_text: recipe.body,
     footer_text: recipe.footer_text ?? null,
     buttons: recipe.buttons,
